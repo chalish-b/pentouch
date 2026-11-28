@@ -25,9 +25,10 @@ public struct GestureConfig: Sendable {
     public var panDeadZone = 30.0
     public var zoomDeadZone = 60.0
     public var rotateDeadZone = 60.0
-    /// Pan, zoom and rotation each only start while they make up at least this share of the
-    /// fingers' recent movement compared to the other two. Two-finger drags always twist and
-    /// spread a little, and pinches drift; this keeps those side effects from starting too.
+    /// Pan, zoom and rotation each only start while their recent movement is at least this
+    /// fraction of the largest of the other two. Two-finger drags always twist and spread a little,
+    /// and pinches drift; this keeps those side effects from starting too, while a deliberately
+    /// mixed movement (about as much pinch as pan) can start both.
     public var dominance = 0.6
     /// "Recent" for `dominance`: judging only the last moment of movement lets the fingers pan and
     /// then pinch without lifting. The movement in that window must also be at least `recentMinimum`
@@ -56,9 +57,10 @@ public struct GestureRecognizer {
     private var palmDown = false
     private var penInRange = false
     private var lastPenEvent = -Double.infinity
-    /// A finger lifted that we never saw land, e.g. it was already down when listening started.
-    /// Whatever the current session is, it didn't start while we watched, so it can't be trusted.
-    private var unseenLift = false
+    /// Whether we saw the panel go from nothing touching to touching. Until then, fingers may have
+    /// been down before we started listening, so we can't know how many there are: sessions only
+    /// count once we've watched the panel start from empty.
+    private var watchedFromEmpty = false
     private var session: Session?
 
     public init(config: GestureConfig = GestureConfig(), touchscreenDevice: String? = nil, penDevice: String? = nil) {
@@ -86,7 +88,6 @@ public struct GestureRecognizer {
         case (EventType.abs, EventCode.mtSlot):
             slot = Int(event.value)
         case (EventType.abs, EventCode.mtTrackingID):
-            if event.value == -1 && contacts[slot]?.touching != true { unseenLift = true }
             contacts[slot, default: Contact()].touching = event.value != -1
         case (EventType.abs, EventCode.mtPositionX):
             contacts[slot, default: Contact()].x = Double(event.value)
@@ -94,11 +95,16 @@ public struct GestureRecognizer {
             contacts[slot, default: Contact()].y = Double(event.value)
         case (EventType.key, EventCode.samsungPalm):
             palmDown = event.value != 0
-        case (EventType.key, EventCode.btnTouch) where event.value == 0:
-            // Nothing is touching the panel any more. Clearing everything here means a lost lift
-            // event (or attaching while a finger was down) can't leave a finger stuck forever.
-            for slot in contacts.keys { contacts[slot]!.touching = false }
-            palmDown = false
+        case (EventType.key, EventCode.btnTouch):
+            if event.value != 0 {
+                watchedFromEmpty = true
+            } else {
+                // Nothing is touching the panel any more. Clearing everything here means a lost
+                // lift event can't leave a finger stuck forever.
+                for slot in contacts.keys { contacts[slot]!.touching = false }
+                palmDown = false
+                watchedFromEmpty = false
+            }
         case (EventType.syn, EventCode.synReport):
             return frame(at: event.time).map { TimedGesture(time: event.time, gesture: $0) }
         default:
@@ -116,10 +122,6 @@ public struct GestureRecognizer {
     }
 
     private mutating func frame(at time: Double) -> [Gesture] {
-        // Only means something for a session already underway; with none, the lift just ended a
-        // touch we never followed.
-        let untrusted = unseenLift
-        unseenLift = false
         var landed = 0
         for slot in contacts.keys where contacts[slot]!.beginFrame() { landed += 1 }
         // Fingers count by whether they touch; a position is only needed to follow their movement.
@@ -128,6 +130,7 @@ public struct GestureRecognizer {
         if session == nil {
             guard touching > 0 else { return [] }
             session = Session(start: time)
+            session!.ignored = !watchedFromEmpty
         }
         var s = session!
         var out: [Gesture] = []
@@ -136,7 +139,7 @@ public struct GestureRecognizer {
         s.maxFingers = max(s.maxFingers, touching)
         for contact in contacts.values { s.maxTravel = max(s.maxTravel, contact.travel) }
 
-        if !s.ignored && (palmDown || penInRange || time - lastPenEvent < config.penGracePeriod || untrusted) {
+        if !s.ignored && (palmDown || penInRange || time - lastPenEvent < config.penGracePeriod) {
             s.ignored = true
             out += s.endMotion()
         }

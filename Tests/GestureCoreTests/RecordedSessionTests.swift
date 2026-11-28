@@ -115,14 +115,21 @@ private func taps(inRecording name: String, from start: Double = 0) throws -> [I
 
 // MARK: - Synthetic input
 
-/// Builds touchscreen events frame by frame.
+/// Builds touchscreen events frame by frame, the way the kernel reports them: the panel's
+/// `BTN_TOUCH` goes down with the first finger on an empty panel and up when the last one lifts.
 private struct Touches {
     var recognizer = GestureRecognizer(touchscreenDevice: "touch", penDevice: "pen")
     var time = 0.0
     var pending: [(UInt16, UInt16, Int32)] = []
     var gestures: [Gesture] = []
+    /// False to start listening while a finger is already on the panel.
+    var panelEmpty = true
 
     mutating func down(slot: Int, x: Int32, y: Int32) {
+        if panelEmpty {
+            pending.append((EventType.key, EventCode.btnTouch, 1))
+            panelEmpty = false
+        }
         pending += [(EventType.abs, EventCode.mtSlot, Int32(slot)), (EventType.abs, EventCode.mtTrackingID, Int32(slot + 100)),
                     (EventType.abs, EventCode.mtPositionX, x), (EventType.abs, EventCode.mtPositionY, y)]
     }
@@ -131,6 +138,7 @@ private struct Touches {
     }
     mutating func allUp() {
         pending.append((EventType.key, EventCode.btnTouch, 0))
+        panelEmpty = true
     }
     /// Sends the pending events as one frame, `ms` after the previous one.
     mutating func frame(after ms: Double = 10) {
@@ -149,6 +157,20 @@ private struct Touches {
     t.up(slot: 0); t.down(slot: 2, x: 500, y: 100); t.frame(after: 40)
     t.up(slot: 1); t.up(slot: 2); t.allUp(); t.frame(after: 40)
     #expect(t.gestures.isEmpty)
+}
+
+/// Listening starts while one finger is already down; two more fingers tap and lift before it
+/// does. We can't know how many fingers that tap had, so it must not become an undo.
+@Test func tapWithAFingerDownFromBeforeListeningDoesNothing() {
+    var t = Touches()
+    t.panelEmpty = false  // slot 0 is down, but we never saw it land
+    t.down(slot: 1, x: 300, y: 100); t.down(slot: 2, x: 500, y: 100); t.frame()
+    t.up(slot: 1); t.up(slot: 2); t.frame(after: 60)
+    t.up(slot: 0); t.allUp(); t.frame(after: 60)
+    // The next tap starts from an empty panel, so it counts.
+    t.down(slot: 0, x: 100, y: 100); t.down(slot: 1, x: 300, y: 100); t.frame(after: 500)
+    t.up(slot: 0); t.up(slot: 1); t.allUp(); t.frame(after: 60)
+    #expect(t.gestures == [.tap(fingers: 2)])
 }
 
 @Test func lostLiftDoesNotLeaveAFingerStuck() {
