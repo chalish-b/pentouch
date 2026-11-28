@@ -25,14 +25,16 @@ public struct GestureConfig: Sendable {
     public var panDeadZone = 30.0
     public var zoomDeadZone = 60.0
     public var rotateDeadZone = 60.0
-    /// Pan, zoom and rotation each only start while their recent movement is at least this
-    /// fraction of the largest of the other two. Two-finger drags always twist and spread a little,
-    /// and pinches drift; this keeps those side effects from starting too, while a deliberately
-    /// mixed movement (about as much pinch as pan) can start both.
+    /// Pan, zoom and rotation each only start while their movement is at least this fraction of the
+    /// largest of the other two. Two-finger drags always twist and spread a little, and pinches
+    /// drift; this keeps those side effects from starting too, while a deliberately mixed movement
+    /// (about as much pinch as pan) can start both.
     public var dominance = 0.6
-    /// "Recent" for `dominance`: judging only the last moment of movement lets the fingers pan and
-    /// then pinch without lifting. The movement in that window must also be at least `recentMinimum`
-    /// panel pixels, so drift that builds up during a long pan can't start anything once it stops.
+    /// The first motion is judged on all movement since the fingers landed, so a slow, steady drag
+    /// still starts. Once one is running, another only joins if it dominates the last `recentWindow`
+    /// seconds, which lets the fingers pan and then pinch without lifting. That recent movement must
+    /// also be at least `recentMinimum` panel pixels, so drift that builds up during a long pan
+    /// can't start anything once the pan stops.
     public var recentWindow = 0.3
     public var recentMinimum = 15.0
     /// Fingers are ignored for this long after the pen was last seen, so a palm that lands just as
@@ -163,8 +165,8 @@ public struct GestureRecognizer {
     }
 
     /// Pan, zoom and rotate from exactly two fingers. Each starts once its own movement since the
-    /// fingers landed passes its dead zone while it dominates their recent movement, and after that
-    /// follows the fingers frame by frame.
+    /// fingers landed passes its dead zone while it dominates the other two (see `dominance`), and
+    /// after that follows the fingers frame by frame.
     private func twoFingerMotion(_ s: inout Session, _ fingers: [Int: Point], at time: Double) -> [Gesture] {
         guard fingers.count == 2 else {
             // Lifting or adding a finger restarts the measurement, so the next pair doesn't jump.
@@ -185,20 +187,21 @@ public struct GestureRecognizer {
         var out: [Gesture] = []
 
         let total = Movement(from: start, to: now)
-        let recent = Movement(from: s.recent.first!.pair, to: now)
+        let joining = s.panning || s.zooming || s.rotating
+        let judged = joining ? Movement(from: s.recent.first!.pair, to: now) : total
         func dominates(_ mine: Double, _ others: Double...) -> Bool {
-            mine >= config.recentMinimum && mine >= config.dominance * others.max()!
+            (!joining || mine >= config.recentMinimum) && mine >= config.dominance * others.max()!
         }
 
-        if !s.panning && total.pan > config.panDeadZone && dominates(recent.pan, recent.zoom, recent.rotate) {
+        if !s.panning && total.pan > config.panDeadZone && dominates(judged.pan, judged.zoom, judged.rotate) {
             s.panning = true
             out.append(.panBegan)
         }
-        if !s.zooming && total.zoom > config.zoomDeadZone && dominates(recent.zoom, recent.pan, recent.rotate) {
+        if !s.zooming && total.zoom > config.zoomDeadZone && dominates(judged.zoom, judged.pan, judged.rotate) {
             s.zooming = true
             out.append(.zoomBegan)
         }
-        if !s.rotating && total.rotate > config.rotateDeadZone && dominates(recent.rotate, recent.pan, recent.zoom) {
+        if !s.rotating && total.rotate > config.rotateDeadZone && dominates(judged.rotate, judged.pan, judged.zoom) {
             s.rotating = true
             out.append(.rotateBegan)
         }

@@ -184,6 +184,20 @@ private struct Touches {
     #expect(t.gestures == [.tap(fingers: 2), .tap(fingers: 2)])
 }
 
+/// A steady drag at 40 panel pixels a second: never fast enough to pass the recent-movement bar
+/// that only applies when a second motion joins a running one, but plainly a pan.
+@Test func slowSteadyDragPans() {
+    var t = Touches()
+    t.down(slot: 0, x: 100, y: 1000); t.down(slot: 1, x: 300, y: 1000); t.frame()
+    for step in 1...250 {  // 100 px over 2.5 s
+        t.pending += [(EventType.abs, EventCode.mtSlot, 0), (EventType.abs, EventCode.mtPositionY, Int32(1000 + step * 2 / 5)),
+                      (EventType.abs, EventCode.mtSlot, 1), (EventType.abs, EventCode.mtPositionY, Int32(1000 + step * 2 / 5))]
+        t.frame()
+    }
+    #expect(t.gestures.first == .panBegan)
+    #expect(!t.gestures.contains(.zoomBegan))
+}
+
 @Test func pinchAfterAPanWithoutLiftingZooms() {
     var t = Touches()
     t.down(slot: 0, x: 100, y: 1000); t.down(slot: 1, x: 300, y: 1000); t.frame()

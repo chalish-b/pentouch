@@ -67,11 +67,15 @@ enum TabletConnection {
 /// Keeps track of the tablet's screen rotation, which decides which way a two-finger drag pans.
 final class RotationWatcher: Sendable {
     private let rotation = Mutex(1)  // landscape until we know better
+    private let started = Mutex(false)
 
     var current: Int { rotation.withLock { $0 } }
 
-    /// Polls on its own thread, since running adb blocks while it waits for the tablet.
+    /// Polls on its own thread, since each adb call blocks until it answers. Only the first call
+    /// starts it, and it should come after the event stream connected: that stream starts adb's
+    /// server, and two adb clients starting the server at the same moment make one of them fail.
     func start() {
+        guard started.withLock({ was in defer { was = true }; return !was }) else { return }
         Thread { [self] in
             while true {
                 if let dump = TabletConnection.run(["shell", "dumpsys", "input"]),

@@ -120,7 +120,6 @@ if !settings.dryRun && !AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionProm
 
 let rotation = RotationWatcher()
 let poster = settings.dryRun ? nil : EventPoster(settings: settings)
-if poster != nil { rotation.start() }
 var log = GestureLog()
 
 @MainActor func handle(_ gesture: Gesture) {
@@ -151,6 +150,7 @@ while true {
             if recognizer.touchscreenDevice == nil, let device = parser.touchscreenDevice {
                 recognizer.touchscreenDevice = device
                 print("Connected, listening for gestures.")
+                if poster != nil { rotation.start() }
             }
             if recognizer.penDevice == nil { recognizer.penDevice = parser.penDevice }
             guard let event else { continue }
