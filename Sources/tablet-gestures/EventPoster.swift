@@ -3,7 +3,8 @@ import GestureCore
 
 /// Turns gestures into macOS input: shortcuts for taps, and the same scroll, magnify and rotate
 /// events a Magic Trackpad sends, so any app with trackpad support pans, zooms and rotates.
-/// Events go to whatever is under the cursor, which is wherever the pen last hovered.
+/// Pan, zoom and rotate go to whatever is under the cursor, which is wherever the pen last hovered;
+/// the undo and redo shortcuts go to the frontmost app.
 final class EventPoster {
     private let settings: Settings
     private var scrollRemainder = (x: 0.0, y: 0.0)

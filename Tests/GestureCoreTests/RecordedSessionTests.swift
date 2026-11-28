@@ -79,12 +79,22 @@ struct RecordedSessionTests {
 /// Ten two-finger taps then ten three-finger taps, all in the same spot. The kernel doesn't resend
 /// a finger's position when it lands where the slot's previous finger lifted.
 @Test func repeatedTapsInTheSameSpotAllCount() throws {
-    let url = try #require(Bundle.module.url(forResource: "repeated-taps", withExtension: "txt", subdirectory: "Fixtures"))
+    #expect(try taps(inRecording: "repeated-taps") == Array(repeating: 2, count: 10) + Array(repeating: 3, count: 10))
+}
+
+/// Starting to listen between two taps, as when the tool starts or reconnects: some fingers then
+/// land without any position the tool has seen, and must still count.
+@Test func tapsCountWhenListeningStartsMidStream() throws {
+    #expect(try taps(inRecording: "repeated-taps", from: 24962.8) == Array(repeating: 3, count: 8))
+}
+
+private func taps(inRecording name: String, from start: Double = 0) throws -> [Int] {
+    let url = try #require(Bundle.module.url(forResource: name, withExtension: "txt", subdirectory: "Fixtures"))
     var parser = GeteventParser()
     var recognizer: GestureRecognizer?
     var taps: [Int] = []
     for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") {
-        guard let event = parser.parse(line) else { continue }
+        guard let event = parser.parse(line), event.time >= start else { continue }
         if recognizer == nil {
             recognizer = GestureRecognizer(touchscreenDevice: parser.touchscreenDevice, penDevice: parser.penDevice)
         }
@@ -92,7 +102,68 @@ struct RecordedSessionTests {
             if case .tap(let n) = timed.gesture { taps.append(n) }
         }
     }
-    #expect(taps == Array(repeating: 2, count: 10) + Array(repeating: 3, count: 10))
+    return taps
+}
+
+// MARK: - Synthetic input
+
+/// Builds touchscreen events frame by frame.
+private struct Touches {
+    var recognizer = GestureRecognizer(touchscreenDevice: "touch", penDevice: "pen")
+    var time = 0.0
+    var pending: [(UInt16, UInt16, Int32)] = []
+    var gestures: [Gesture] = []
+
+    mutating func down(slot: Int, x: Int32, y: Int32) {
+        pending += [(EventType.abs, EventCode.mtSlot, Int32(slot)), (EventType.abs, EventCode.mtTrackingID, Int32(slot + 100)),
+                    (EventType.abs, EventCode.mtPositionX, x), (EventType.abs, EventCode.mtPositionY, y)]
+    }
+    mutating func up(slot: Int) {
+        pending += [(EventType.abs, EventCode.mtSlot, Int32(slot)), (EventType.abs, EventCode.mtTrackingID, -1)]
+    }
+    mutating func allUp() {
+        pending.append((EventType.key, EventCode.btnTouch, 0))
+    }
+    /// Sends the pending events as one frame, `ms` after the previous one.
+    mutating func frame(after ms: Double = 10) {
+        time += ms / 1000
+        for (type, code, value) in pending + [(EventType.syn, EventCode.synReport, 0)] {
+            let event = InputEvent(time: time, device: "touch", type: type, code: code, value: value)
+            gestures += recognizer.process(event).map(\.gesture)
+        }
+        pending = []
+    }
+}
+
+@Test func staggeredThreeFingerTapDoesNothing() {
+    var t = Touches()
+    t.down(slot: 0, x: 100, y: 100); t.down(slot: 1, x: 300, y: 100); t.frame()
+    t.up(slot: 0); t.down(slot: 2, x: 500, y: 100); t.frame(after: 40)
+    t.up(slot: 1); t.up(slot: 2); t.allUp(); t.frame(after: 40)
+    #expect(t.gestures.isEmpty)
+}
+
+@Test func lostLiftDoesNotLeaveAFingerStuck() {
+    var t = Touches()
+    // The lift of slot 1 never arrives, only the panel's "nothing touching".
+    t.down(slot: 0, x: 100, y: 100); t.down(slot: 1, x: 300, y: 100); t.frame()
+    t.up(slot: 0); t.allUp(); t.frame(after: 60)
+    t.down(slot: 0, x: 100, y: 100); t.down(slot: 1, x: 300, y: 100); t.frame(after: 500)
+    t.up(slot: 0); t.up(slot: 1); t.allUp(); t.frame(after: 60)
+    // Without recovering from the lost lift, slot 1 would stay down and neither tap would end.
+    #expect(t.gestures == [.tap(fingers: 2), .tap(fingers: 2)])
+}
+
+@Test func finishEndsAMotionInProgress() {
+    var t = Touches()
+    t.down(slot: 0, x: 100, y: 1000); t.down(slot: 1, x: 300, y: 1000); t.frame()
+    for step in 1...10 {
+        t.pending += [(EventType.abs, EventCode.mtSlot, 1), (EventType.abs, EventCode.mtPositionX, Int32(300 + step * 30))]
+        t.frame()
+    }
+    #expect(t.gestures.first == .zoomBegan)
+    #expect(t.recognizer.finish() == [.zoomEnded])
+    #expect(t.recognizer.finish().isEmpty)
 }
 
 @Test func screenDeltaFollowsDisplayRotation() {

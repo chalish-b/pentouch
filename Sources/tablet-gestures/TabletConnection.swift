@@ -61,16 +61,17 @@ final class RotationWatcher: Sendable {
 
     var current: Int { rotation.withLock { $0 } }
 
+    /// Polls on its own thread, since running adb blocks while it waits for the tablet.
     func start() {
-        Task.detached { [self] in
+        Thread { [self] in
             while true {
                 if let dump = TabletConnection.run(["shell", "dumpsys", "input"]),
-                   let match = dump.firstMatch(of: /orientation=(\d)/),
+                   let match = dump.firstMatch(of: /Viewport INTERNAL:[^\n]*orientation=(\d)/),
                    let value = Int(match.1) {
                     rotation.withLock { $0 = value }
                 }
-                try? await Task.sleep(for: .seconds(2))
+                Thread.sleep(forTimeInterval: 2)
             }
-        }
+        }.start()
     }
 }

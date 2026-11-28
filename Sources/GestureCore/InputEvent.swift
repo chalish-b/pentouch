@@ -35,6 +35,8 @@ public enum EventCode {
 
     /// `BTN_TOOL_PEN` (printed by getevent as `BTN_DIGI`): down while the pen hovers in range of the screen.
     public static let penInRange: UInt16 = 0x140
+    /// Down while anything touches the panel.
+    public static let btnTouch: UInt16 = 0x14a
     /// Samsung touchscreens hold this key down while they detect a palm on the panel.
     public static let samsungPalm: UInt16 = 0x118
 }

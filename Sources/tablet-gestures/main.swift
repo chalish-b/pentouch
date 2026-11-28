@@ -101,7 +101,7 @@ if let path = settings.replay {
     var parser = GeteventParser()
     var recognizer: GestureRecognizer?
     var log = GestureLog()
-    for line in text.split(separator: "\n") {
+    for line in text.split(whereSeparator: \.isNewline) {
         guard let event = parser.parse(line) else { continue }
         if recognizer == nil {
             recognizer = GestureRecognizer(touchscreenDevice: parser.touchscreenDevice, penDevice: parser.penDevice)
@@ -119,9 +119,14 @@ if !settings.dryRun && !AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionProm
 }
 
 let rotation = RotationWatcher()
-rotation.start()
 let poster = settings.dryRun ? nil : EventPoster(settings: settings)
+if poster != nil { rotation.start() }
 var log = GestureLog()
+
+@MainActor func handle(_ gesture: Gesture) {
+    poster?.post(gesture, rotation: rotation.current)
+    if settings.dryRun || settings.verbose { log.log(gesture) }
+}
 
 print("Waiting for the tablet…")
 while true {
@@ -137,14 +142,13 @@ while true {
             }
             if recognizer.penDevice == nil { recognizer.penDevice = parser.penDevice }
             guard let event else { continue }
-            for timed in recognizer.process(event) {
-                poster?.post(timed.gesture, rotation: rotation.current)
-                if settings.dryRun || settings.verbose { log.log(timed.gesture) }
-            }
+            recognizer.process(event).forEach { handle($0.gesture) }
         }
     } catch {
         print("Lost the tablet connection: \(error.localizedDescription)")
     }
+    // Close a zoom or rotation the disconnect interrupted, so the app isn't left mid-gesture.
+    recognizer.finish().forEach(handle)
     print("Tablet disconnected, waiting for it to come back…")
     try? await Task.sleep(for: .seconds(2))
 }

@@ -19,7 +19,7 @@ public struct TimedGesture: Equatable, Sendable {
 public struct GestureConfig: Sendable {
     /// A tap is short and keeps every finger nearly still.
     public var tapMaxDuration = 0.35
-    public var tapMaxTravel = 40.0
+    public var tapMaxTravel = 30.0
     /// How far fingers must move, in panel pixels, before pan, zoom and rotate start. Rotation is
     /// measured as the arc the fingers travel, so the three are comparable.
     public var panDeadZone = 30.0
@@ -80,6 +80,11 @@ public struct GestureRecognizer {
             contacts[slot, default: Contact()].y = Double(event.value)
         case (EventType.key, EventCode.samsungPalm):
             palmDown = event.value != 0
+        case (EventType.key, EventCode.btnTouch) where event.value == 0:
+            // Nothing is touching the panel any more. Clearing everything here means a lost lift
+            // event (or attaching while a finger was down) can't leave a finger stuck forever.
+            for slot in contacts.keys { contacts[slot]!.touching = false }
+            palmDown = false
         case (EventType.syn, EventCode.synReport):
             return frame(at: event.time).map { TimedGesture(time: event.time, gesture: $0) }
         default:
@@ -90,17 +95,27 @@ public struct GestureRecognizer {
 
     // MARK: - Frames
 
+    /// Ends any pan, zoom or rotation in progress, for when the input stream stops mid-gesture.
+    public mutating func finish() -> [Gesture] {
+        defer { session = nil }
+        return session?.endMotion() ?? []
+    }
+
     private mutating func frame(at time: Double) -> [Gesture] {
-        for slot in contacts.keys { contacts[slot]!.markStart() }
+        var landed = 0
+        for slot in contacts.keys where contacts[slot]!.beginFrame() { landed += 1 }
+        // Fingers count by whether they touch; a position is only needed to follow their movement.
+        let touching = contacts.values.count(where: \.touching)
         let fingers = contacts.compactMapValues { $0.touching ? $0.position : nil }
         if session == nil {
-            guard !fingers.isEmpty else { return [] }
+            guard touching > 0 else { return [] }
             session = Session(start: time)
         }
         var s = session!
         var out: [Gesture] = []
 
-        s.maxFingers = max(s.maxFingers, fingers.count)
+        s.landed += landed
+        s.maxFingers = max(s.maxFingers, touching)
         for contact in contacts.values { s.maxTravel = max(s.maxTravel, contact.travel) }
 
         if !s.ignored && (palmDown || penInRange || time - lastPenEvent < config.penGracePeriod) {
@@ -108,12 +123,14 @@ public struct GestureRecognizer {
             out += s.endMotion()
         }
         if !s.ignored {
-            out += twoFingerMotion(&s, fingers)
+            out += twoFingerMotion(&s, touching == 2 ? fingers : [:])
         }
 
-        if fingers.isEmpty {
+        if touching == 0 {
             out += s.endMotion()
-            if !s.ignored && !s.moved && (2...3).contains(s.maxFingers)
+            // Every finger that landed must have been down at the same time, so a staggered
+            // three-finger tap (one lifts before the last lands) does nothing rather than undo.
+            if !s.ignored && !s.moved && (2...3).contains(s.maxFingers) && s.landed == s.maxFingers
                 && time - s.start <= config.tapMaxDuration && s.maxTravel <= config.tapMaxTravel {
                 out.append(.tap(fingers: s.maxFingers))
             }
@@ -209,19 +226,24 @@ private func angleDifference(_ a: Double, _ b: Double) -> Double {
 /// changed, so a new finger landing exactly where the slot's last one lifted arrives without any
 /// position at all, and has to inherit the slot's last known position.
 private struct Contact {
-    var touching = false { didSet { if touching != oldValue { start = nil } } }
+    var touching = false { didSet { if touching != oldValue { start = nil; seen = false } } }
     var x: Double?
     var y: Double?
     /// Where the current finger was in the first frame it was seen.
     private var start: Point?
+    private var seen = false
 
     var position: Point? {
         guard let x, let y else { return nil }
         return Point(x: x, y: y)
     }
 
-    mutating func markStart() {
-        if touching && start == nil { start = position }
+    /// Call once per frame. Returns true in the first frame of a newly landed finger.
+    mutating func beginFrame() -> Bool {
+        guard touching else { return false }
+        if start == nil { start = position }
+        defer { seen = true }
+        return !seen
     }
 
     var travel: Double {
@@ -249,7 +271,9 @@ private struct Pair {
 
 private struct Session {
     let start: Double
+    /// Most fingers down at once, and how many landed over the whole session.
     var maxFingers = 0
+    var landed = 0
     var maxTravel = 0.0
     /// Set once a palm or the pen shows up; nothing in this session counts after that.
     var ignored = false

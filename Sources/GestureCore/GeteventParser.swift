@@ -54,7 +54,7 @@ public struct GeteventParser {
     private static let codeLabels: [String: UInt16] = [
         "SYN_REPORT": 0x00,
         "ABS_MT_SLOT": 0x2f, "ABS_MT_POSITION_X": 0x35, "ABS_MT_POSITION_Y": 0x36, "ABS_MT_TRACKING_ID": 0x39,
-        "BTN_DIGI": 0x140, "BTN_TOOL_PEN": 0x140,
+        "BTN_DIGI": 0x140, "BTN_TOOL_PEN": 0x140, "BTN_TOUCH": 0x14a,
     ]
 
     private static func number(_ field: Substring, labels: [String: UInt16]) -> UInt16? {
