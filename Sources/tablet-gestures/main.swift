@@ -128,6 +128,18 @@ var log = GestureLog()
     if settings.dryRun || settings.verbose { log.log(gesture) }
 }
 
+// On Ctrl+C or a kill from a launcher script, stop adb with us instead of leaving it attached.
+let quitSignals = [SIGINT, SIGTERM].map { number in
+    signal(number, SIG_IGN)
+    let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+    source.setEventHandler {
+        TabletConnection.stop()
+        exit(0)
+    }
+    source.resume()
+    return source
+}
+
 print("Waiting for the tablet…")
 while true {
     var parser = GeteventParser()

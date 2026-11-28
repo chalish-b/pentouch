@@ -3,10 +3,19 @@ import Synchronization
 
 /// Streams `getevent` output from the tablet over adb, line by line.
 enum TabletConnection {
+    /// The adb process streaming events, so it can be stopped when the tool is asked to quit.
+    private static let reader = Mutex<Process?>(nil)
+
+    /// Stops the event stream. Ending adb also ends getevent on the tablet, since its terminal hangs up.
+    static func stop() {
+        reader.withLock { $0?.terminate() }
+    }
+
     /// Waits for the tablet, then yields input event lines until adb exits (e.g. the cable is unplugged).
     static func lines() -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { continuation in
             let process = Process()
+            reader.withLock { $0 = process }
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
             // `-tt` gives getevent a terminal so it prints each event immediately instead of
             // buffering its output.
