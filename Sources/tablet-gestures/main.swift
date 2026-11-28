@@ -1,0 +1,150 @@
+import ApplicationServices
+import Foundation
+import GestureCore
+
+struct Settings {
+    var dryRun = false
+    var verbose = false
+    var replay: String?
+    /// Multipliers on top of the defaults; negative values flip a direction.
+    var panScale = 1.0
+    var zoomScale = 1.0
+    var rotateScale = 1.0
+
+    static let usage = """
+    Usage: tablet-gestures [options]
+
+    Turns finger gestures on an Android tablet (connected with adb) into Mac input:
+      two-finger tap      undo (Cmd+Z)
+      three-finger tap    redo (Cmd+Shift+Z)
+      two-finger drag     pan (trackpad scrolling)
+      pinch               zoom (trackpad pinch)
+      twist               rotate (trackpad rotation)
+    Fingers are ignored while the pen is in range or a palm is on the screen.
+
+    Options:
+      --pan-scale X       pan speed multiplier (default 1, negative flips direction)
+      --zoom-scale X      zoom speed multiplier (default 1)
+      --rotate-scale X    rotation speed multiplier (default 1, negative flips direction)
+      --dry-run           print gestures instead of sending them to the Mac
+      --verbose           print gestures while sending them
+      --replay FILE       print the gestures in a recorded `getevent -t` or `-lt` capture
+    """
+
+    init(arguments: [String]) {
+        var args = arguments.makeIterator()
+        func number(_ flag: String) -> Double {
+            guard let value = args.next().flatMap(Double.init) else { Self.fail("\(flag) needs a number") }
+            return value
+        }
+        while let arg = args.next() {
+            switch arg {
+            case "--dry-run": dryRun = true
+            case "--verbose": verbose = true
+            case "--replay":
+                guard let file = args.next() else { Self.fail("--replay needs a file") }
+                replay = file
+            case "--pan-scale": panScale = number(arg)
+            case "--zoom-scale": zoomScale = number(arg)
+            case "--rotate-scale": rotateScale = number(arg)
+            case "-h", "--help": print(Self.usage); exit(0)
+            default: Self.fail("unknown option \(arg)")
+            }
+        }
+        // Pan so the canvas moves with the fingers: the tablet's surface is mapped onto the whole
+        // display, so one panel pixel along its long side covers this many screen points.
+        let display = CGDisplayBounds(CGMainDisplayID())
+        panScale *= max(display.width, display.height) / Self.panelLongSide
+    }
+
+    /// Long side of the tablet's touch panel, in panel pixels.
+    static let panelLongSide = 2304.0
+
+    static func fail(_ message: String) -> Never {
+        FileHandle.standardError.write(Data("tablet-gestures: \(message)\n\n\(usage)\n".utf8))
+        exit(2)
+    }
+}
+
+/// Prints a line per gesture: taps directly, and each pan, zoom or rotation as a total when it ends.
+struct GestureLog {
+    private var pan = (x: 0.0, y: 0.0)
+    private var zoom = 1.0
+    private var rotation = 0.0
+
+    mutating func log(_ gesture: Gesture) {
+        switch gesture {
+        case .tap(let n): say("\(n)-finger tap")
+        case .panBegan: pan = (0, 0)
+        case .pan(let dx, let dy): pan.x += dx; pan.y += dy
+        case .panEnded: say(String(format: "pan %+.0f, %+.0f px", pan.x, pan.y))
+        case .zoomBegan: zoom = 1
+        case .zoom(let scale): zoom *= scale
+        case .zoomEnded: say(String(format: "zoom ×%.2f", zoom))
+        case .rotateBegan: rotation = 0
+        case .rotate(let degrees): rotation += degrees
+        case .rotateEnded: say(String(format: "rotate %+.0f°", rotation))
+        }
+    }
+
+    private func say(_ text: String) {
+        let time = Date.now.formatted(date: .omitted, time: .standard)
+        print("[\(time)] \(text)")
+    }
+}
+
+let settings = Settings(arguments: Array(CommandLine.arguments.dropFirst()))
+setvbuf(stdout, nil, _IOLBF, 0)
+
+if let path = settings.replay {
+    guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { Settings.fail("can't read \(path)") }
+    var parser = GeteventParser()
+    var recognizer: GestureRecognizer?
+    var log = GestureLog()
+    for line in text.split(separator: "\n") {
+        guard let event = parser.parse(line) else { continue }
+        if recognizer == nil {
+            recognizer = GestureRecognizer(touchscreenDevice: parser.touchscreenDevice, penDevice: parser.penDevice)
+        }
+        recognizer!.process(event).forEach { log.log($0.gesture) }
+    }
+    exit(0)
+}
+
+if !settings.dryRun && !AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) {
+    Settings.fail("""
+        needs Accessibility access to send input. Allow the app you're running this from (e.g. Terminal) \
+        in System Settings → Privacy & Security → Accessibility, then run it again.
+        """)
+}
+
+let rotation = RotationWatcher()
+rotation.start()
+let poster = settings.dryRun ? nil : EventPoster(settings: settings)
+var log = GestureLog()
+
+print("Waiting for the tablet…")
+while true {
+    var parser = GeteventParser()
+    var recognizer = GestureRecognizer()
+    do {
+        for try await line in TabletConnection.lines() {
+            let event = parser.parse(line)
+            // getevent lists its devices before any events; pick up the touchscreen and pen from that.
+            if recognizer.touchscreenDevice == nil, let device = parser.touchscreenDevice {
+                recognizer.touchscreenDevice = device
+                print("Connected, listening for gestures.")
+            }
+            if recognizer.penDevice == nil { recognizer.penDevice = parser.penDevice }
+            guard let event else { continue }
+            for timed in recognizer.process(event) {
+                poster?.post(timed.gesture, rotation: rotation.current)
+                if settings.dryRun || settings.verbose { log.log(timed.gesture) }
+            }
+        }
+    } catch {
+        print("Lost the tablet connection: \(error.localizedDescription)")
+    }
+    print("Tablet disconnected, waiting for it to come back…")
+    try? await Task.sleep(for: .seconds(2))
+}
