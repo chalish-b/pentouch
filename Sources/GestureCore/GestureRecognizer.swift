@@ -73,11 +73,11 @@ public struct GestureRecognizer {
         case (EventType.abs, EventCode.mtSlot):
             slot = Int(event.value)
         case (EventType.abs, EventCode.mtTrackingID):
-            if event.value == -1 { contacts[slot] = nil } else { contacts[slot] = Contact() }
+            contacts[slot, default: Contact()].touching = event.value != -1
         case (EventType.abs, EventCode.mtPositionX):
-            contacts[slot, default: Contact()].setX(Double(event.value))
+            contacts[slot, default: Contact()].x = Double(event.value)
         case (EventType.abs, EventCode.mtPositionY):
-            contacts[slot, default: Contact()].setY(Double(event.value))
+            contacts[slot, default: Contact()].y = Double(event.value)
         case (EventType.key, EventCode.samsungPalm):
             palmDown = event.value != 0
         case (EventType.syn, EventCode.synReport):
@@ -91,7 +91,8 @@ public struct GestureRecognizer {
     // MARK: - Frames
 
     private mutating func frame(at time: Double) -> [Gesture] {
-        let fingers = contacts.compactMapValues(\.position)
+        for slot in contacts.keys { contacts[slot]!.markStart() }
+        let fingers = contacts.compactMapValues { $0.touching ? $0.position : nil }
         if session == nil {
             guard !fingers.isEmpty else { return [] }
             session = Session(start: time)
@@ -204,22 +205,28 @@ private func angleDifference(_ a: Double, _ b: Double) -> Double {
 
 // MARK: - State
 
+/// One multitouch slot. The slot outlives the finger in it: the kernel only sends values that
+/// changed, so a new finger landing exactly where the slot's last one lifted arrives without any
+/// position at all, and has to inherit the slot's last known position.
 private struct Contact {
+    var touching = false { didSet { if touching != oldValue { start = nil } } }
     var x: Double?
     var y: Double?
-    var startX: Double?
-    var startY: Double?
-
-    mutating func setX(_ value: Double) { x = value; if startX == nil { startX = value } }
-    mutating func setY(_ value: Double) { y = value; if startY == nil { startY = value } }
+    /// Where the current finger was in the first frame it was seen.
+    private var start: Point?
 
     var position: Point? {
         guard let x, let y else { return nil }
         return Point(x: x, y: y)
     }
+
+    mutating func markStart() {
+        if touching && start == nil { start = position }
+    }
+
     var travel: Double {
-        guard let x, let y, let startX, let startY else { return 0 }
-        return hypot(x - startX, y - startY)
+        guard touching, let position, let start else { return 0 }
+        return hypot(position.x - start.x, position.y - start.y)
     }
 }
 

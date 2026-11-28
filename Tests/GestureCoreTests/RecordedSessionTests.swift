@@ -76,6 +76,25 @@ struct RecordedSessionTests {
     }
 }
 
+/// Ten two-finger taps then ten three-finger taps, all in the same spot. The kernel doesn't resend
+/// a finger's position when it lands where the slot's previous finger lifted.
+@Test func repeatedTapsInTheSameSpotAllCount() throws {
+    let url = try #require(Bundle.module.url(forResource: "repeated-taps", withExtension: "txt", subdirectory: "Fixtures"))
+    var parser = GeteventParser()
+    var recognizer: GestureRecognizer?
+    var taps: [Int] = []
+    for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") {
+        guard let event = parser.parse(line) else { continue }
+        if recognizer == nil {
+            recognizer = GestureRecognizer(touchscreenDevice: parser.touchscreenDevice, penDevice: parser.penDevice)
+        }
+        for timed in recognizer!.process(event) {
+            if case .tap(let n) = timed.gesture { taps.append(n) }
+        }
+    }
+    #expect(taps == Array(repeating: 2, count: 10) + Array(repeating: 3, count: 10))
+}
+
 @Test func screenDeltaFollowsDisplayRotation() {
     #expect(screenDelta(10, 20, rotation: 0) == (10, 20))
     // Rotated a quarter turn counter-clockwise (landscape): moving along the panel's long axis is horizontal.
