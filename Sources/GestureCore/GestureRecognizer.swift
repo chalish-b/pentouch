@@ -25,19 +25,18 @@ public struct GestureConfig: Sendable {
     public var panDeadZone = 30.0
     public var zoomDeadZone = 60.0
     public var rotateDeadZone = 60.0
-    /// Pan, zoom and rotation each only start while their movement is at least this fraction of the
-    /// largest of the other two. Two-finger drags always twist and spread a little, and pinches
-    /// drift; this keeps those side effects from starting too, while a deliberately mixed movement
-    /// (about as much pinch as pan) can start both.
+    /// Pan, zoom and rotation each only start while their recent movement is at least this
+    /// fraction of the largest of the other two. Two-finger drags always twist and spread a little,
+    /// and pinches drift; this keeps those side effects from starting too, while a deliberately
+    /// mixed movement (about as much pinch as pan) can start both.
     public var dominance = 0.6
-    /// Motions are judged on what the fingers did in the last `recentWindow` seconds, so drift while
-    /// the fingers settle can't decide what a pinch is, and the fingers can pan and then pinch without
-    /// lifting. A motion must also have moved at least `recentMinimum` panel pixels in that window,
-    /// so drift that builds up during a long pan can't start anything once the pan stops. Only when
-    /// nothing is running and the fingers move too slowly to reach that minimum is the first motion
-    /// judged on all movement since they landed, so a slow, steady drag still starts.
+    /// "Recent" for `dominance`: judging only the last moment of movement lets the fingers pan and
+    /// then pinch without lifting. The movement in that window must also be at least `recentMinimum`
+    /// panel pixels, so drift that builds up during a long pan can't start anything once it stops.
+    /// Keep that minimum low: 8 px in 0.3 s is about 2.7 mm/s on a 249 ppi panel, so even a
+    /// deliberately slow drag clears it.
     public var recentWindow = 0.3
-    public var recentMinimum = 15.0
+    public var recentMinimum = 8.0
     /// Fingers are ignored for this long after the pen was last seen, so a palm that lands just as
     /// the pen lifts off doesn't count as a gesture.
     public var penGracePeriod = 0.3
@@ -166,8 +165,8 @@ public struct GestureRecognizer {
     }
 
     /// Pan, zoom and rotate from exactly two fingers. Each starts once its own movement since the
-    /// fingers landed passes its dead zone while it dominates the other two (see `dominance`), and
-    /// after that follows the fingers frame by frame.
+    /// fingers landed passes its dead zone while it dominates their recent movement, and after that
+    /// follows the fingers frame by frame.
     private func twoFingerMotion(_ s: inout Session, _ fingers: [Int: Point], at time: Double) -> [Gesture] {
         guard fingers.count == 2 else {
             // Lifting or adding a finger restarts the measurement, so the next pair doesn't jump.
@@ -189,23 +188,19 @@ public struct GestureRecognizer {
 
         let total = Movement(from: start, to: now)
         let recent = Movement(from: s.recent.first!.pair, to: now)
-        let moving = max(recent.pan, recent.zoom, recent.rotate) >= config.recentMinimum
-        let joining = s.panning || s.zooming || s.rotating
-        let byTotal = !moving && !joining
-        let judged = byTotal ? total : recent
         func dominates(_ mine: Double, _ others: Double...) -> Bool {
-            (byTotal || mine >= config.recentMinimum) && mine >= config.dominance * others.max()!
+            mine >= config.recentMinimum && mine >= config.dominance * others.max()!
         }
 
-        if !s.panning && total.pan > config.panDeadZone && dominates(judged.pan, judged.zoom, judged.rotate) {
+        if !s.panning && total.pan > config.panDeadZone && dominates(recent.pan, recent.zoom, recent.rotate) {
             s.panning = true
             out.append(.panBegan)
         }
-        if !s.zooming && total.zoom > config.zoomDeadZone && dominates(judged.zoom, judged.pan, judged.rotate) {
+        if !s.zooming && total.zoom > config.zoomDeadZone && dominates(recent.zoom, recent.pan, recent.rotate) {
             s.zooming = true
             out.append(.zoomBegan)
         }
-        if !s.rotating && total.rotate > config.rotateDeadZone && dominates(judged.rotate, judged.pan, judged.zoom) {
+        if !s.rotating && total.rotate > config.rotateDeadZone && dominates(recent.rotate, recent.pan, recent.zoom) {
             s.rotating = true
             out.append(.rotateBegan)
         }

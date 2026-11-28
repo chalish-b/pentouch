@@ -198,16 +198,23 @@ private struct Touches {
     #expect(!t.gestures.contains(.zoomBegan))
 }
 
+/// Fingers settling after they land: a quick 29 px drift (just under the pan dead zone), then still.
+/// A constant slow drift lasting a second would be a slow pan, and is meant to pan.
+private func settle(_ t: inout Touches) {
+    for step in 1...29 {
+        t.pending += [(EventType.abs, EventCode.mtSlot, 0), (EventType.abs, EventCode.mtPositionY, Int32(1000 + step)),
+                      (EventType.abs, EventCode.mtSlot, 1), (EventType.abs, EventCode.mtPositionY, Int32(1000 + step))]
+        t.frame(after: 5)
+    }
+    t.frame(after: 300)
+}
+
 /// The fingers drift 29 px while settling, then pinch: that's a zoom, and the settling mustn't
 /// also start a pan.
 @Test func settlingBeforeAPinchDoesNotPan() {
     var t = Touches()
     t.down(slot: 0, x: 100, y: 1000); t.down(slot: 1, x: 300, y: 1000); t.frame()
-    for step in 1...29 {  // slow settle, 1 px per 30 ms
-        t.pending += [(EventType.abs, EventCode.mtSlot, 0), (EventType.abs, EventCode.mtPositionY, Int32(1000 + step)),
-                      (EventType.abs, EventCode.mtSlot, 1), (EventType.abs, EventCode.mtPositionY, Int32(1000 + step))]
-        t.frame(after: 30)
-    }
+    settle(&t)
     for step in 1...20 {  // then a quick pinch out with a little drift: 6 px apart per side, 1 px down
         t.pending += [(EventType.abs, EventCode.mtSlot, 0), (EventType.abs, EventCode.mtPositionX, Int32(100 - step * 6)),
                       (EventType.abs, EventCode.mtPositionY, Int32(1029 + step / 2)),
@@ -217,6 +224,38 @@ private struct Touches {
     }
     #expect(t.gestures.contains(.zoomBegan))
     #expect(!t.gestures.contains(.panBegan))
+}
+
+/// Settling drift, then a pinch that starts gently before speeding up: still only a zoom.
+@Test func gentleStartPinchAfterSettlingDoesNotPan() {
+    var t = Touches()
+    t.down(slot: 0, x: 100, y: 1000); t.down(slot: 1, x: 300, y: 1000); t.frame()
+    settle(&t)
+    var spread: Int32 = 0, drift: Double = 0
+    for step in 1...40 {  // 1 px a side per frame for 15 frames, then 6; the midpoint drifts 0.5 px a frame
+        spread += step <= 15 ? 1 : 6
+        drift += 0.5
+        let y = Int32(1029 + drift)
+        t.pending += [(EventType.abs, EventCode.mtSlot, 0), (EventType.abs, EventCode.mtPositionX, 100 - spread),
+                      (EventType.abs, EventCode.mtPositionY, y),
+                      (EventType.abs, EventCode.mtSlot, 1), (EventType.abs, EventCode.mtPositionX, 300 + spread),
+                      (EventType.abs, EventCode.mtPositionY, y)]
+        t.frame()
+    }
+    #expect(t.gestures.contains(.zoomBegan))
+    #expect(!t.gestures.contains(.panBegan))
+}
+
+/// Settling, a further pause, then a frame where nothing moves and a tiny twitch: nothing should start.
+@Test func pauseAfterSettlingStartsNothing() {
+    var t = Touches()
+    t.down(slot: 0, x: 100, y: 1000); t.down(slot: 1, x: 300, y: 1000); t.frame()
+    settle(&t)
+    t.frame(after: 330)  // nothing moved
+    t.pending += [(EventType.abs, EventCode.mtSlot, 0), (EventType.abs, EventCode.mtPositionY, 1031),
+                  (EventType.abs, EventCode.mtSlot, 1), (EventType.abs, EventCode.mtPositionY, 1031)]
+    t.frame()
+    #expect(t.gestures.isEmpty)
 }
 
 /// The fingers spread a little and pause, then drag: the earlier spread mustn't block the pan.
