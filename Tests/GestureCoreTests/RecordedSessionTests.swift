@@ -198,6 +198,45 @@ private struct Touches {
     #expect(!t.gestures.contains(.zoomBegan))
 }
 
+/// The fingers drift 29 px while settling, then pinch: that's a zoom, and the settling mustn't
+/// also start a pan.
+@Test func settlingBeforeAPinchDoesNotPan() {
+    var t = Touches()
+    t.down(slot: 0, x: 100, y: 1000); t.down(slot: 1, x: 300, y: 1000); t.frame()
+    for step in 1...29 {  // slow settle, 1 px per 30 ms
+        t.pending += [(EventType.abs, EventCode.mtSlot, 0), (EventType.abs, EventCode.mtPositionY, Int32(1000 + step)),
+                      (EventType.abs, EventCode.mtSlot, 1), (EventType.abs, EventCode.mtPositionY, Int32(1000 + step))]
+        t.frame(after: 30)
+    }
+    for step in 1...20 {  // then a quick pinch out with a little drift: 6 px apart per side, 1 px down
+        t.pending += [(EventType.abs, EventCode.mtSlot, 0), (EventType.abs, EventCode.mtPositionX, Int32(100 - step * 6)),
+                      (EventType.abs, EventCode.mtPositionY, Int32(1029 + step / 2)),
+                      (EventType.abs, EventCode.mtSlot, 1), (EventType.abs, EventCode.mtPositionX, Int32(300 + step * 6)),
+                      (EventType.abs, EventCode.mtPositionY, Int32(1029 + step / 2))]
+        t.frame()
+    }
+    #expect(t.gestures.contains(.zoomBegan))
+    #expect(!t.gestures.contains(.panBegan))
+}
+
+/// The fingers spread a little and pause, then drag: the earlier spread mustn't block the pan.
+@Test func dragAfterASmallSpreadPans() {
+    var t = Touches()
+    t.down(slot: 0, x: 100, y: 1000); t.down(slot: 1, x: 300, y: 1000); t.frame()
+    for step in 1...4 {  // spread 56 px, under the zoom dead zone
+        t.pending += [(EventType.abs, EventCode.mtSlot, 0), (EventType.abs, EventCode.mtPositionX, Int32(100 - step * 7)),
+                      (EventType.abs, EventCode.mtSlot, 1), (EventType.abs, EventCode.mtPositionX, Int32(300 + step * 7))]
+        t.frame()
+    }
+    t.frame(after: 500)  // pause
+    for step in 1...11 {  // then a quick 33 px drag
+        t.pending += [(EventType.abs, EventCode.mtSlot, 0), (EventType.abs, EventCode.mtPositionY, Int32(1000 + step * 3)),
+                      (EventType.abs, EventCode.mtSlot, 1), (EventType.abs, EventCode.mtPositionY, Int32(1000 + step * 3))]
+        t.frame()
+    }
+    #expect(t.gestures.first == .panBegan)
+}
+
 @Test func pinchAfterAPanWithoutLiftingZooms() {
     var t = Touches()
     t.down(slot: 0, x: 100, y: 1000); t.down(slot: 1, x: 300, y: 1000); t.frame()

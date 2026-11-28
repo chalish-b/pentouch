@@ -30,11 +30,12 @@ public struct GestureConfig: Sendable {
     /// drift; this keeps those side effects from starting too, while a deliberately mixed movement
     /// (about as much pinch as pan) can start both.
     public var dominance = 0.6
-    /// The first motion is judged on all movement since the fingers landed, so a slow, steady drag
-    /// still starts. Once one is running, another only joins if it dominates the last `recentWindow`
-    /// seconds, which lets the fingers pan and then pinch without lifting. That recent movement must
-    /// also be at least `recentMinimum` panel pixels, so drift that builds up during a long pan
-    /// can't start anything once the pan stops.
+    /// Motions are judged on what the fingers did in the last `recentWindow` seconds, so drift while
+    /// the fingers settle can't decide what a pinch is, and the fingers can pan and then pinch without
+    /// lifting. A motion must also have moved at least `recentMinimum` panel pixels in that window,
+    /// so drift that builds up during a long pan can't start anything once the pan stops. Only when
+    /// nothing is running and the fingers move too slowly to reach that minimum is the first motion
+    /// judged on all movement since they landed, so a slow, steady drag still starts.
     public var recentWindow = 0.3
     public var recentMinimum = 15.0
     /// Fingers are ignored for this long after the pen was last seen, so a palm that lands just as
@@ -187,10 +188,13 @@ public struct GestureRecognizer {
         var out: [Gesture] = []
 
         let total = Movement(from: start, to: now)
+        let recent = Movement(from: s.recent.first!.pair, to: now)
+        let moving = max(recent.pan, recent.zoom, recent.rotate) >= config.recentMinimum
         let joining = s.panning || s.zooming || s.rotating
-        let judged = joining ? Movement(from: s.recent.first!.pair, to: now) : total
+        let byTotal = !moving && !joining
+        let judged = byTotal ? total : recent
         func dominates(_ mine: Double, _ others: Double...) -> Bool {
-            (!joining || mine >= config.recentMinimum) && mine >= config.dominance * others.max()!
+            (byTotal || mine >= config.recentMinimum) && mine >= config.dominance * others.max()!
         }
 
         if !s.panning && total.pan > config.panDeadZone && dominates(judged.pan, judged.zoom, judged.rotate) {
