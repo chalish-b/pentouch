@@ -15,8 +15,8 @@ final class EventPoster {
 
     func post(_ gesture: Gesture, rotation: Int) {
         switch gesture {
-        case .tap(2): shortcut(key: keyZ, flags: .maskCommand)                  // undo
-        case .tap(3): shortcut(key: keyZ, flags: [.maskCommand, .maskShift])    // redo
+        case .tap(2): shortcut(key: keyZ, modifiers: [keyCommand])              // undo
+        case .tap(3): shortcut(key: keyZ, modifiers: [keyCommand, keyShift])    // redo
         case .tap: break
 
         case .panBegan, .panEnded:
@@ -39,13 +39,32 @@ final class EventPoster {
     // MARK: - Events
 
     private let keyZ: CGKeyCode = 0x06
+    private let keyCommand: CGKeyCode = 0x37
+    private let keyShift: CGKeyCode = 0x38
+    private let modifierFlags: [CGKeyCode: CGEventFlags] = [0x37: .maskCommand, 0x38: .maskShift]
 
-    private func shortcut(key: CGKeyCode, flags: CGEventFlags) {
-        for down in [true, false] {
-            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down) else { continue }
-            event.flags = flags
-            event.post(tap: .cghidEventTap)
+    /// Types a shortcut the way a keyboard does: each modifier goes down before the key and comes
+    /// back up after it. Apps that follow held modifiers need the releases; Krita, for one, keeps
+    /// the color sampler on while it thinks Cmd is still down.
+    private func shortcut(key: CGKeyCode, modifiers: [CGKeyCode]) {
+        var flags: CGEventFlags = []
+        for modifier in modifiers {
+            flags.insert(modifierFlags[modifier]!)
+            post(modifier, down: true, flags: flags, type: .flagsChanged)
         }
+        post(key, down: true, flags: flags)
+        post(key, down: false, flags: flags)
+        for modifier in modifiers.reversed() {
+            flags.remove(modifierFlags[modifier]!)
+            post(modifier, down: false, flags: flags, type: .flagsChanged)
+        }
+    }
+
+    private func post(_ key: CGKeyCode, down: Bool, flags: CGEventFlags, type: CGEventType? = nil) {
+        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down) else { return }
+        if let type { event.type = type }
+        event.flags = flags
+        event.post(tap: .cghidEventTap)
     }
 
     /// Pixel scrolling, with the content following the fingers. Scroll events only carry whole
