@@ -92,6 +92,8 @@ struct RecordedSessionTests {
 /// count as a two-finger one, so it's skipped.
 @Test func tapAlreadyInProgressWhenListeningStartsIsIgnored() throws {
     #expect(try taps(inRecording: "repeated-taps", from: 24962.60) == Array(repeating: 3, count: 8))
+    // Starting just before that tap's fingers lift: the next tap still counts.
+    #expect(try taps(inRecording: "repeated-taps", from: 24962.70) == Array(repeating: 3, count: 8))
 }
 
 private func taps(inRecording name: String, from start: Double = 0) throws -> [Int] {
@@ -176,6 +178,24 @@ private struct Touches {
     #expect(t.gestures.first == .panBegan)
     #expect(t.gestures.contains(.zoomBegan))
     #expect(!t.gestures.contains(.rotateBegan))
+}
+
+@Test func penComingIntoRangeEndsAGestureImmediately() {
+    var t = Touches()
+    t.down(slot: 0, x: 100, y: 1000); t.down(slot: 1, x: 300, y: 1000); t.frame()
+    for step in 1...10 {
+        t.pending += [(EventType.abs, EventCode.mtSlot, 1), (EventType.abs, EventCode.mtPositionX, Int32(300 + step * 30))]
+        t.frame()
+    }
+    // The pen hovers in and out while the fingers hold still, then the fingers move again.
+    let pen = t.recognizer.process(InputEvent(time: t.time + 0.01, device: "pen", type: EventType.key, code: EventCode.penInRange, value: 1))
+    #expect(pen.map(\.gesture) == [.zoomEnded])
+    t.gestures += pen.map(\.gesture)
+    _ = t.recognizer.process(InputEvent(time: t.time + 0.02, device: "pen", type: EventType.key, code: EventCode.penInRange, value: 0))
+    t.pending += [(EventType.abs, EventCode.mtSlot, 1), (EventType.abs, EventCode.mtPositionX, 900)]
+    t.frame(after: 1000)
+    #expect(t.gestures.filter { $0 == .zoomBegan }.count == 1)
+    #expect(t.gestures.last == .zoomEnded)
 }
 
 @Test func finishEndsAMotionInProgress() {

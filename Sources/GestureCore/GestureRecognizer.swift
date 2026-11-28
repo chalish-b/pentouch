@@ -73,7 +73,12 @@ public struct GestureRecognizer {
             if event.type == EventType.key && event.code == EventCode.penInRange {
                 penInRange = event.value != 0
             }
-            return []
+            // The pen showing up ends a finger gesture right away, even while the fingers hold
+            // still and the touchscreen has nothing new to report.
+            guard var s = session, !s.ignored else { return [] }
+            s.ignored = true
+            defer { session = s }
+            return s.endMotion().map { TimedGesture(time: event.time, gesture: $0) }
         }
         guard event.device == touchscreenDevice else { return [] }
 
@@ -111,6 +116,10 @@ public struct GestureRecognizer {
     }
 
     private mutating func frame(at time: Double) -> [Gesture] {
+        // Only means something for a session already underway; with none, the lift just ended a
+        // touch we never followed.
+        let untrusted = unseenLift
+        unseenLift = false
         var landed = 0
         for slot in contacts.keys where contacts[slot]!.beginFrame() { landed += 1 }
         // Fingers count by whether they touch; a position is only needed to follow their movement.
@@ -127,11 +136,10 @@ public struct GestureRecognizer {
         s.maxFingers = max(s.maxFingers, touching)
         for contact in contacts.values { s.maxTravel = max(s.maxTravel, contact.travel) }
 
-        if !s.ignored && (palmDown || penInRange || time - lastPenEvent < config.penGracePeriod || unseenLift) {
+        if !s.ignored && (palmDown || penInRange || time - lastPenEvent < config.penGracePeriod || untrusted) {
             s.ignored = true
             out += s.endMotion()
         }
-        unseenLift = false
         if !s.ignored {
             out += twoFingerMotion(&s, touching == 2 ? fingers : [:], at: time)
         }
