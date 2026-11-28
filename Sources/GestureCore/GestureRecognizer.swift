@@ -25,10 +25,15 @@ public struct GestureConfig: Sendable {
     public var panDeadZone = 30.0
     public var zoomDeadZone = 60.0
     public var rotateDeadZone = 60.0
-    /// A zoom or rotation only starts while it accounts for at least this share of the finger
-    /// movement compared to panning. Two-finger drags always twist and spread a little, and this
-    /// keeps that from turning a pan into a zoom or rotation.
+    /// Pan, zoom and rotation each only start while they make up at least this share of the
+    /// fingers' recent movement compared to the other two. Two-finger drags always twist and
+    /// spread a little, and pinches drift; this keeps those side effects from starting too.
     public var dominance = 0.6
+    /// "Recent" for `dominance`: judging only the last moment of movement lets the fingers pan and
+    /// then pinch without lifting. The movement in that window must also be at least `recentMinimum`
+    /// panel pixels, so drift that builds up during a long pan can't start anything once it stops.
+    public var recentWindow = 0.3
+    public var recentMinimum = 15.0
     /// Fingers are ignored for this long after the pen was last seen, so a palm that lands just as
     /// the pen lifts off doesn't count as a gesture.
     public var penGracePeriod = 0.3
@@ -51,6 +56,9 @@ public struct GestureRecognizer {
     private var palmDown = false
     private var penInRange = false
     private var lastPenEvent = -Double.infinity
+    /// A finger lifted that we never saw land, e.g. it was already down when listening started.
+    /// Whatever the current session is, it didn't start while we watched, so it can't be trusted.
+    private var unseenLift = false
     private var session: Session?
 
     public init(config: GestureConfig = GestureConfig(), touchscreenDevice: String? = nil, penDevice: String? = nil) {
@@ -73,6 +81,7 @@ public struct GestureRecognizer {
         case (EventType.abs, EventCode.mtSlot):
             slot = Int(event.value)
         case (EventType.abs, EventCode.mtTrackingID):
+            if event.value == -1 && contacts[slot]?.touching != true { unseenLift = true }
             contacts[slot, default: Contact()].touching = event.value != -1
         case (EventType.abs, EventCode.mtPositionX):
             contacts[slot, default: Contact()].x = Double(event.value)
@@ -118,12 +127,13 @@ public struct GestureRecognizer {
         s.maxFingers = max(s.maxFingers, touching)
         for contact in contacts.values { s.maxTravel = max(s.maxTravel, contact.travel) }
 
-        if !s.ignored && (palmDown || penInRange || time - lastPenEvent < config.penGracePeriod) {
+        if !s.ignored && (palmDown || penInRange || time - lastPenEvent < config.penGracePeriod || unseenLift) {
             s.ignored = true
             out += s.endMotion()
         }
+        unseenLift = false
         if !s.ignored {
-            out += twoFingerMotion(&s, touching == 2 ? fingers : [:])
+            out += twoFingerMotion(&s, touching == 2 ? fingers : [:], at: time)
         }
 
         if touching == 0 {
@@ -142,38 +152,42 @@ public struct GestureRecognizer {
     }
 
     /// Pan, zoom and rotate from exactly two fingers. Each starts once its own movement since the
-    /// fingers landed passes its dead zone, and after that follows the fingers frame by frame.
-    private func twoFingerMotion(_ s: inout Session, _ fingers: [Int: Point]) -> [Gesture] {
+    /// fingers landed passes its dead zone while it dominates their recent movement, and after that
+    /// follows the fingers frame by frame.
+    private func twoFingerMotion(_ s: inout Session, _ fingers: [Int: Point], at time: Double) -> [Gesture] {
         guard fingers.count == 2 else {
             // Lifting or adding a finger restarts the measurement, so the next pair doesn't jump.
             s.pairStart = nil
             s.previous = nil
+            s.recent = []
             return []
         }
         let now = Pair(fingers)
         guard let start = s.pairStart, let previous = s.previous, previous.slots == now.slots else {
             s.pairStart = now
             s.previous = now
+            s.recent = [(time, now)]
             return []
         }
+        s.recent.append((time, now))
+        s.recent.removeAll { time - $0.time > config.recentWindow }
         var out: [Gesture] = []
 
-        let panTravel = distance(now.centroid, start.centroid)
-        let zoomTravel = abs(now.spread - start.spread)
-        let rotateTravel = abs(angleDifference(now.angle, start.angle)) * .pi / 180 * now.spread
+        let total = Movement(from: start, to: now)
+        let recent = Movement(from: s.recent.first!.pair, to: now)
+        func dominates(_ mine: Double, _ others: Double...) -> Bool {
+            mine >= config.recentMinimum && mine >= config.dominance * others.max()!
+        }
 
-        if !s.panning && panTravel > config.panDeadZone
-            && panTravel >= config.dominance * max(zoomTravel, rotateTravel) {
+        if !s.panning && total.pan > config.panDeadZone && dominates(recent.pan, recent.zoom, recent.rotate) {
             s.panning = true
             out.append(.panBegan)
         }
-        if !s.zooming && zoomTravel > config.zoomDeadZone
-            && zoomTravel >= config.dominance * max(panTravel, rotateTravel) {
+        if !s.zooming && total.zoom > config.zoomDeadZone && dominates(recent.zoom, recent.pan, recent.rotate) {
             s.zooming = true
             out.append(.zoomBegan)
         }
-        if !s.rotating && rotateTravel > config.rotateDeadZone
-            && rotateTravel >= config.dominance * max(panTravel, zoomTravel) {
+        if !s.rotating && total.rotate > config.rotateDeadZone && dominates(recent.rotate, recent.pan, recent.zoom) {
             s.rotating = true
             out.append(.rotateBegan)
         }
@@ -269,6 +283,20 @@ private struct Pair {
     }
 }
 
+/// How far two fingers moved between two moments, as the distance each kind of motion covers.
+/// Rotation is measured as the arc the fingers travel, so all three are comparable.
+private struct Movement {
+    let pan: Double
+    let zoom: Double
+    let rotate: Double
+
+    init(from a: Pair, to b: Pair) {
+        pan = distance(a.centroid, b.centroid)
+        zoom = abs(b.spread - a.spread)
+        rotate = abs(angleDifference(b.angle, a.angle)) * .pi / 180 * b.spread
+    }
+}
+
 private struct Session {
     let start: Double
     /// Most fingers down at once, and how many landed over the whole session.
@@ -284,6 +312,8 @@ private struct Session {
     var rotating = false { didSet { if rotating { moved = true } } }
     var pairStart: Pair?
     var previous: Pair?
+    /// The pair over the last `recentWindow` seconds, oldest first.
+    var recent: [(time: Double, pair: Pair)] = []
 
     init(start: Double) { self.start = start }
 
@@ -294,6 +324,7 @@ private struct Session {
         if rotating { out.append(.rotateEnded); rotating = false }
         pairStart = nil
         previous = nil
+        recent = []
         return out
     }
 }

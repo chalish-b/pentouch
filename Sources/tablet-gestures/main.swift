@@ -34,7 +34,7 @@ struct Settings {
     init(arguments: [String]) {
         var args = arguments.makeIterator()
         func number(_ flag: String) -> Double {
-            guard let value = args.next().flatMap(Double.init) else { Self.fail("\(flag) needs a number") }
+            guard let value = args.next().flatMap(Double.init), value.isFinite else { Self.fail("\(flag) needs a number") }
             return value
         }
         while let arg = args.next() {

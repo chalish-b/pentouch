@@ -88,6 +88,12 @@ struct RecordedSessionTests {
     #expect(try taps(inRecording: "repeated-taps", from: 24962.8) == Array(repeating: 3, count: 8))
 }
 
+/// Starting to listen just after the first finger of a three-finger tap landed: that tap must not
+/// count as a two-finger one, so it's skipped.
+@Test func tapAlreadyInProgressWhenListeningStartsIsIgnored() throws {
+    #expect(try taps(inRecording: "repeated-taps", from: 24962.60) == Array(repeating: 3, count: 8))
+}
+
 private func taps(inRecording name: String, from start: Double = 0) throws -> [Int] {
     let url = try #require(Bundle.module.url(forResource: name, withExtension: "txt", subdirectory: "Fixtures"))
     var parser = GeteventParser()
@@ -152,6 +158,24 @@ private struct Touches {
     t.up(slot: 0); t.up(slot: 1); t.allUp(); t.frame(after: 60)
     // Without recovering from the lost lift, slot 1 would stay down and neither tap would end.
     #expect(t.gestures == [.tap(fingers: 2), .tap(fingers: 2)])
+}
+
+@Test func pinchAfterAPanWithoutLiftingZooms() {
+    var t = Touches()
+    t.down(slot: 0, x: 100, y: 1000); t.down(slot: 1, x: 300, y: 1000); t.frame()
+    for step in 1...20 {  // pan 400 px down
+        t.pending += [(EventType.abs, EventCode.mtSlot, 0), (EventType.abs, EventCode.mtPositionY, Int32(1000 + step * 20)),
+                      (EventType.abs, EventCode.mtSlot, 1), (EventType.abs, EventCode.mtPositionY, Int32(1000 + step * 20))]
+        t.frame()
+    }
+    for step in 1...40 {  // then slowly spread both fingers 80 px each, around a still midpoint
+        t.pending += [(EventType.abs, EventCode.mtSlot, 0), (EventType.abs, EventCode.mtPositionX, Int32(100 - step * 2)),
+                      (EventType.abs, EventCode.mtSlot, 1), (EventType.abs, EventCode.mtPositionX, Int32(300 + step * 2))]
+        t.frame()
+    }
+    #expect(t.gestures.first == .panBegan)
+    #expect(t.gestures.contains(.zoomBegan))
+    #expect(!t.gestures.contains(.rotateBegan))
 }
 
 @Test func finishEndsAMotionInProgress() {
