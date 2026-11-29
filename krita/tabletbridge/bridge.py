@@ -83,7 +83,9 @@ class Client(QObject):
             self.socket.connectToServer(SOCKET_PATH)
 
     def _retry(self, *_):
-        # Tablet Bridge isn't running, or quit: try again quietly in a moment.
+        # Tablet Bridge isn't running, or quit: try again quietly in a moment. Nothing half-read
+        # from the old connection may run into the next one.
+        self.buffer = b""
         self.view = self.widget = self.pinned = self.held = None
         if not self.reconnect.isActive():
             self.reconnect.start(RECONNECT_MS)

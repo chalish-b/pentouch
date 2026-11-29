@@ -43,9 +43,7 @@ final class InputPipeline: @unchecked Sendable {
 
     /// Lets apps ask for gestures as raw motion. `failed` hears why, if they can't.
     func startGestureClients(failed: @escaping @Sendable (String) -> Void) {
-        queue.async { [self] in
-            if let problem = clients.start() { failed(problem) }
-        }
+        queue.async { [self] in clients.start(failed: failed) }
     }
 
     // MARK: - From any thread

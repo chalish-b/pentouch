@@ -382,6 +382,21 @@ private func pair(_ t: Double, _ a: (Double, Double), _ b: (Double, Double), beg
     #expect(abs(degrees - 10) < 1e-9)
 }
 
+/// A quick twist with the fingers close together: each finger moves just under the tap limit and
+/// it's over before a tap would be, but the pair clearly turned, so it's a twist and not an undo.
+@Test func rawMotionQuickTwistIsNotATap() {
+    var r = rawMotion()
+    var out = r.process(pair(0, (1050, 700), (1150, 700), began: true))
+    for step in 1...10 {
+        let a = Double(step) / 10 * 34.8 * .pi / 180
+        out += r.process(pair(Double(step) * 0.025, (1100 - 50 * cos(a), 700 - 50 * sin(a)), (1100 + 50 * cos(a), 700 + 50 * sin(a))))
+    }
+    out += r.process(TouchFrame(time: 0.26, fingers: []))
+    #expect(!out.contains(.tap(fingers: 2)))
+    let degrees = out.reduce(0.0) { if case .transform(let t) = $1 { $0 + t.degrees } else { $0 } }
+    #expect(abs(degrees - 34.8) < 1e-9)
+}
+
 /// Swapping a finger mid-gesture ends one transform and starts the next at the new pair, so the
 /// content doesn't jump by the distance between the two pairs.
 @Test func rawMotionRestartsWhenAFingerIsSwapped() {

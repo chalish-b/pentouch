@@ -29,6 +29,8 @@ final class Bridge {
     private(set) var status = Status.off
     /// The last thing that went wrong, until the next successful connection.
     private(set) var problem: String?
+    /// Why apps can't ask for gestures as raw motion, if they can't. Unrelated to the tablet.
+    private(set) var clientsProblem: String?
     private(set) var accessibilityTrusted = AXIsProcessTrusted()
     private(set) var displays: [Display] = []
 
@@ -94,7 +96,7 @@ final class Bridge {
         pushSpeeds()
         updateDisplay()
         pipeline.startGestureClients { [weak self] problem in
-            Task { @MainActor in self?.problem = problem }
+            Task { @MainActor in self?.clientsProblem = problem }
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in

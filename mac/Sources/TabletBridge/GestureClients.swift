@@ -24,8 +24,8 @@ final class GestureClients: @unchecked Sendable {
     /// The client to get the next touch session, if any claims it.
     var claimant: GestureClient? { claims.last }
 
-    /// Starts listening. Returns why it couldn't, if it couldn't: apps then get trackpad gestures only.
-    func start() -> String? {
+    /// Starts listening. `failed` hears why it can't, if it can't: apps then get trackpad gestures only.
+    func start(failed: @escaping @Sendable (String) -> Void) {
         dispatchPrecondition(condition: .onQueue(queue))
         let path = Self.socketPath
         try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent,
@@ -34,14 +34,23 @@ final class GestureClients: @unchecked Sendable {
         unlink(path)
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .unix(path: path)
+        @Sendable func report(_ error: Error) {
+            failed("Apps can't ask for raw gestures: \(error.localizedDescription)")
+        }
         do {
             let listener = try NWListener(using: parameters)
             listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
+            // Setting up the socket can also fail after starting, e.g. on the path.
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .failed(let error), .waiting(let error): report(error)
+                default: break
+                }
+            }
             listener.start(queue: queue)
             self.listener = listener
-            return nil
         } catch {
-            return "Apps can't ask for raw gestures: \(error.localizedDescription)"
+            report(error)
         }
     }
 

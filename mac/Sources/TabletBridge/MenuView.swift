@@ -16,7 +16,7 @@ struct MenuView: View {
                     .labelsHidden()
             }
 
-            if let problem = bridge.problem {
+            ForEach([bridge.problem, bridge.clientsProblem].compactMap(\.self), id: \.self) { problem in
                 Text(problem)
                     .font(.callout)
                     .foregroundStyle(.orange)

@@ -171,7 +171,8 @@ public struct GestureRecognizer {
         return session?.endMotion() ?? []
     }
 
-    /// Raw motion: once the touch can no longer be a tap, the two fingers move the content the
+    /// Raw motion: once the touch can no longer be a tap (a finger moved too far, it lasted too
+    /// long, or the pair clearly panned, spread or twisted), the two fingers move the content the
     /// way a touchscreen does, starting from where they landed, so nothing they did before the
     /// start is lost. Each pair of fingers is its own transform: swapping a finger ends one and
     /// starts the next, so the content can't jump between the two pairs.
@@ -189,7 +190,10 @@ public struct GestureRecognizer {
             return out
         }
         let now = Pair(fingers)
-        if !s.transforming && (s.moved || s.maxTravel > config.tapMaxTravel || time - s.start > config.tapMaxDuration) {
+        let total = Movement(from: start, to: now)
+        let notATap = s.moved || s.maxTravel > config.tapMaxTravel || time - s.start > config.tapMaxDuration
+            || total.pan > config.panDeadZone || total.zoom > config.zoomDeadZone || total.rotate > config.rotateDeadZone
+        if !s.transforming && notATap {
             s.transforming = true
             out.append(.transformBegan(at: start.centroid))
             out.append(.transform(Transform(from: start, to: now)))
