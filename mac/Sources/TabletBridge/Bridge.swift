@@ -53,10 +53,10 @@ final class Bridge {
             if let name = devices.first(where: { $0.id == deviceChoice })?.name {
                 UserDefaults.standard.set(name, forKey: "deviceName")
             }
-            if let active = activeSerial, active != deviceChoice {
+            if let active = activeSerial, active != deviceChoice, status != .stopping {
                 Task {
                     await turnOff()
-                    turnOn()
+                    if !quitting { turnOn() }
                 }
             }
         }
@@ -73,6 +73,8 @@ final class Bridge {
     }
 
     private let pipeline = InputPipeline()
+    /// Set once the app starts quitting, so nothing switches the bridge back on.
+    var quitting = false
     /// The device the session is using, once it picked one.
     private var activeSerial: String?
     /// Names already asked for, by serial: asking takes an adb command.
@@ -183,6 +185,12 @@ final class Bridge {
 
     private func run(_ adb: Adb) async {
         var resources = Resources()
+        // Before anything else talks to adb, so this knows whether it was the one to start the
+        // server. Not cancellable: switching off mid-way would lose that, and the teardown needs it.
+        let started = await Task.detached { try? await adb.run(["start-server"]) }.value
+        if let started, (started.output + started.errorOutput).contains("daemon started successfully") {
+            resources.startedAdbServer = true
+        }
         let watcher = Task { await watchDevices(adb) }
         await connectLoop(adb, &resources)
         watcher.cancel()
@@ -212,12 +220,6 @@ final class Bridge {
     }
 
     private func connectLoop(_ adb: Adb, _ r: inout Resources) async {
-        // Not cancellable: switching off mid-way would lose whether this started the server, and
-        // the teardown needs that to stop it.
-        let started = await Task.detached { try? await adb.run(["start-server"]) }.value
-        if let started, (started.output + started.errorOutput).contains("daemon started successfully") {
-            r.startedAdbServer = true
-        }
         while !Task.isCancelled {
             do {
                 let device = adb.on(try await waitForTablet())
@@ -278,11 +280,11 @@ final class Bridge {
 
     /// The device to connect to: the chosen one if it's plugged in, or the only one plugged in if
     /// none was chosen. A chosen device that's missing is waited for, rather than switching to
-    /// whatever else is plugged in.
+    /// whatever else is plugged in, and a device still waiting for USB debugging to be allowed
+    /// counts as plugged in, so the other one isn't taken for the only one.
     private var selectedDevice: Device? {
-        let ready = devices.filter(\.authorized)
-        if !deviceChoice.isEmpty { return ready.first { $0.id == deviceChoice } }
-        return ready.count == 1 ? ready[0] : nil
+        let device = deviceChoice.isEmpty ? (devices.count == 1 ? devices[0] : nil) : devices.first { $0.id == deviceChoice }
+        return device?.authorized == true ? device : nil
     }
 
     /// Whether the menu should offer a choice of devices.
@@ -294,10 +296,10 @@ final class Bridge {
     private func waitForTablet() async throws -> String {
         while true {
             if let device = selectedDevice { return device.id }
-            if devices.contains(where: { !$0.authorized }) {
-                show(.unauthorized)
-            } else if deviceChoice.isEmpty && devices.count > 1 {
+            if deviceChoice.isEmpty && devices.count > 1 {
                 show(.chooseDevice)
+            } else if devices.contains(where: { !$0.authorized }) {
+                show(.unauthorized)
             } else {
                 show(.waitingForTablet)
             }

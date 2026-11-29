@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             signal(number, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
             source.setEventHandler { [bridge] in
+                bridge.quitting = true
                 Task {
                     await bridge.turnOff()
                     exit(0)
@@ -50,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        bridge.quitting = true
         guard bridge.status != .off else { return .terminateNow }
         Task {
             await bridge.turnOff()

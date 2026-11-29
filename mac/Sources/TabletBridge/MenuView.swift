@@ -44,6 +44,7 @@ struct MenuView: View {
                         Text("\(bridge.deviceChoiceName) (not plugged in)").tag(bridge.deviceChoice)
                     }
                 }
+                .disabled(bridge.status == .stopping)
             }
 
             Divider()
