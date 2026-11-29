@@ -25,7 +25,6 @@ final class InputPipeline: @unchecked Sendable {
     private let pen = PenPoster()
     private lazy var clients = GestureClients(queue: queue)
     private var display = Rect(x: 0, y: 0, width: 1, height: 1)
-    private var panSpeed = 1.0
     private var recording: FileHandle?
 
     /// How long a hover exit or a lift waits for the pen to show up again before it counts as the
@@ -52,14 +51,6 @@ final class InputPipeline: @unchecked Sendable {
         queue.async { [self] in
             display = rect
             remap()
-        }
-    }
-
-    func setSpeeds(pan: Double, zoom: Double, rotate: Double) {
-        queue.async { [self] in
-            panSpeed = pan
-            gestures.zoomScale = zoom
-            gestures.rotateScale = rotate
         }
     }
 
@@ -126,7 +117,8 @@ final class InputPipeline: @unchecked Sendable {
         case .transformEnded:
             c.rawClient?.end()
         default:
-            let scale = (c.tracker.mapping?.scale ?? 1) * panSpeed
+            // Pan so the content follows the fingers.
+            let scale = c.tracker.mapping?.scale ?? 1
             gestures.post(gesture) { dx, dy in (dx * scale, dy * scale) }
         }
     }

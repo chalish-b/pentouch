@@ -47,19 +47,12 @@ struct MenuView: View {
                 .disabled(bridge.status == .stopping)
             }
 
-            Divider()
-
             if bridge.displays.count > 1 {
+                Divider()
                 Picker("Display", selection: $bridge.displayChoice) {
                     Text("Main display").tag("")
                     ForEach(bridge.displays) { Text($0.name).tag($0.id) }
                 }
-            }
-
-            Grid(alignment: .leading, verticalSpacing: 6) {
-                speed("Pan", $bridge.panSpeed)
-                speed("Zoom", $bridge.zoomSpeed)
-                speed("Rotate", $bridge.rotateSpeed)
             }
 
             Divider()
@@ -72,17 +65,6 @@ struct MenuView: View {
         }
         .padding(14)
         .frame(width: 300)
-    }
-
-    private func speed(_ label: String, _ value: Binding<Double>) -> some View {
-        GridRow {
-            Text(label)
-            Slider(value: value, in: 0.25...3)
-            Text(String(format: "%.1f×", value.wrappedValue))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .frame(width: 34, alignment: .trailing)
-        }
     }
 
     private var statusText: String {

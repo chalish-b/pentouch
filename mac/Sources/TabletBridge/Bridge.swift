@@ -41,10 +41,6 @@ final class Bridge {
         }
     }
 
-    // Settings, kept between launches.
-    var panSpeed: Double { didSet { save(panSpeed, "panSpeed") } }
-    var zoomSpeed: Double { didSet { save(zoomSpeed, "zoomSpeed") } }
-    var rotateSpeed: Double { didSet { save(rotateSpeed, "rotateSpeed") } }
     /// Devices plugged in over USB, while switched on.
     private(set) var devices: [Device] = []
     /// The serial of the device to use, or empty to use whichever one is plugged in. Choosing
@@ -88,12 +84,8 @@ final class Bridge {
 
     init() {
         let defaults = UserDefaults.standard
-        panSpeed = defaults.object(forKey: "panSpeed") as? Double ?? 1
-        zoomSpeed = defaults.object(forKey: "zoomSpeed") as? Double ?? 1
-        rotateSpeed = defaults.object(forKey: "rotateSpeed") as? Double ?? 1
         displayChoice = defaults.string(forKey: "display") ?? ""
         deviceChoice = defaults.string(forKey: "device") ?? ""
-        pushSpeeds()
         updateDisplay()
         pipeline.startGestureClients { [weak self] problem in
             Task { @MainActor in self?.clientsProblem = problem }
@@ -102,15 +94,6 @@ final class Bridge {
                                                object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateDisplay() }
         }
-    }
-
-    private func save(_ value: Double, _ key: String) {
-        UserDefaults.standard.set(value, forKey: key)
-        pushSpeeds()
-    }
-
-    private func pushSpeeds() {
-        pipeline.setSpeeds(pan: panSpeed, zoom: zoomSpeed, rotate: rotateSpeed)
     }
 
     // MARK: - Displays
