@@ -21,9 +21,11 @@ final class InputPipeline: @unchecked Sendable {
     private var connectionCount = 0
     private let gestures = GesturePoster()
     private let pen = PenPoster()
+    private lazy var clients = GestureClients(queue: queue)
+    /// The app getting the current touch session as raw motion, if one claimed it when it began.
+    private var rawClient: GestureClient?
     private var display = Rect(x: 0, y: 0, width: 1, height: 1)
     private var panSpeed = 1.0
-    private var together = false
     private var recording: FileHandle?
 
     /// How long a hover exit or a lift waits for the pen to show up again before it counts as the
@@ -37,6 +39,7 @@ final class InputPipeline: @unchecked Sendable {
             FileManager.default.createFile(atPath: path, contents: nil)
             recording = FileHandle(forWritingAtPath: path)
         }
+        queue.async { [self] in clients.start() }
     }
 
     // MARK: - From any thread
@@ -56,13 +59,6 @@ final class InputPipeline: @unchecked Sendable {
         }
     }
 
-    func setGesturesTogether(_ value: Bool) {
-        queue.async { [self] in
-            together = value
-            connection?.recognizer.config.together = value
-        }
-    }
-
     // MARK: - On the queue
 
     /// A connection that said hello: messages from it come through `handle(_:)` until `detach()`.
@@ -70,7 +66,6 @@ final class InputPipeline: @unchecked Sendable {
         dispatchPrecondition(condition: .onQueue(queue))
         connectionCount += 1
         connection = Connection(id: connectionCount, link: link)
-        connection!.recognizer.config.together = together
     }
 
     /// The connection ended: lift the pen and close any gesture, so nothing is left held down.
@@ -94,6 +89,12 @@ final class InputPipeline: @unchecked Sendable {
             c.tracker.clickRadius = 1.5 / 25.4 * (h.xdpi + h.ydpi) / 2
             remap(&c)
         case .touch(let frame):
+            if c.recognizer.isIdle {
+                // Each touch session goes either to an app that asked for raw motion, or out as
+                // trackpad events.
+                rawClient = clients.claimant
+                c.recognizer.config.together = rawClient != nil
+            }
             for gesture in c.recognizer.process(frame) { post(gesture, c) }
         case .pen(let sample):
             for gesture in c.recognizer.pen(at: sample.time, inRange: sample.inRange) { post(gesture, c) }
@@ -110,14 +111,18 @@ final class InputPipeline: @unchecked Sendable {
     }
 
     private func post(_ gesture: Gesture, _ c: Connection) {
-        if case .focus(let x, let y) = gesture {
-            guard let mapping = c.tracker.mapping else { return }
-            let p = mapping.screen(Point(x: x, y: y))
-            gestures.focus(at: CGPoint(x: p.x, y: p.y))
-            return
+        guard let mapping = c.tracker.mapping else { return }
+        switch gesture {
+        case .transformBegan(let at):
+            rawClient?.begin(at: mapping.screen(at))
+        case .transform(let t):
+            rawClient?.move(Transform(from: mapping.screen(t.from), to: mapping.screen(t.to), scale: t.scale, degrees: t.degrees))
+        case .transformEnded:
+            rawClient?.end()
+        default:
+            let scale = mapping.scale * panSpeed
+            gestures.post(gesture) { dx, dy in (dx * scale, dy * scale) }
         }
-        let scale = (c.tracker.mapping?.scale ?? 1) * panSpeed
-        gestures.post(gesture) { dx, dy in (dx * scale, dy * scale) }
     }
 
     private func remap() {

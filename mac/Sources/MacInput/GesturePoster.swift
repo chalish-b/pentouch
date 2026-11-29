@@ -10,25 +10,20 @@ public final class GesturePoster {
     public var zoomScale = 1.0
     public var rotateScale = 1.0
     private var scrollRemainder = (x: 0.0, y: 0.0)
-    /// Where pan, zoom and rotate happen while the fingers are followed together.
-    private var anchor: CGPoint?
 
     public init() {}
 
     /// `screen` turns a pan in the gesture's pixels into screen points.
     public func post(_ gesture: Gesture, screen: (_ dx: Double, _ dy: Double) -> (x: Double, y: Double)) {
         switch gesture {
-        case .focus:
-            break  // needs a position on screen: see `focus(at:)`
+        // Trackpad events can't carry these: they only go to apps that ask for raw gestures.
+        case .transformBegan, .transform, .transformEnded: break
         case .tap(2): shortcut(key: keyZ, modifiers: [keyCommand])              // undo
         case .tap(3): shortcut(key: keyZ, modifiers: [keyCommand, keyShift])    // redo
         case .tap: break
 
-        case .panBegan:
+        case .panBegan, .panEnded:
             scrollRemainder = (0, 0)
-        case .panEnded:
-            scrollRemainder = (0, 0)
-            anchor = nil
         case .pan(let dx, let dy):
             let delta = screen(dx, dy)
             scroll(x: delta.x, y: delta.y)
@@ -68,13 +63,6 @@ public final class GesturePoster {
         }
     }
 
-    /// Moves the cursor to the point between the fingers. Apps zoom and rotate around the cursor,
-    /// so this is what keeps the canvas under the fingers when they pan, zoom and rotate together.
-    public func focus(at point: CGPoint) {
-        anchor = point
-        CGWarpMouseCursorPosition(point)
-    }
-
     private func post(_ key: CGKeyCode, down: Bool, flags: CGEventFlags, type: CGEventType? = nil) {
         guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down) else { return }
         if let type { event.type = type }
@@ -91,10 +79,8 @@ public final class GesturePoster {
         guard wx != 0 || wy != 0 else { return }
         scrollRemainder.x -= wx
         scrollRemainder.y -= wy
-        guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(wy), wheel2: Int32(wx), wheel3: 0)
-        else { return }
-        if let anchor { event.location = anchor }
-        event.post(tap: .cghidEventTap)
+        CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(wy), wheel2: Int32(wx), wheel3: 0)?
+            .post(tap: .cghidEventTap)
     }
 
     // Trackpad gestures have no public API. These are the private CGEvent fields macOS itself uses
@@ -118,7 +104,6 @@ public final class GesturePoster {
         event.setIntegerValueField(fieldPhase, value: phase)
         if type == hidZoom { event.setDoubleValueField(fieldZoom, value: zoom) }
         if type == hidRotate { event.setDoubleValueField(fieldRotate, value: rotate) }
-        if let anchor { event.location = anchor }
         event.post(tap: .cghidEventTap)
     }
 }

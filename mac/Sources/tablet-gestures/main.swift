@@ -85,7 +85,7 @@ struct GestureLog {
         case .rotateBegan: rotation = 0
         case .rotate(let degrees): rotation += degrees
         case .rotateEnded: say(String(format: "rotate %+.0f°", rotation))
-        case .focus: break
+        case .transformBegan, .transform, .transformEnded: break  // only with gestures together
         }
     }
 

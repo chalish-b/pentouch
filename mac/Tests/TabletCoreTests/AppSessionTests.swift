@@ -345,9 +345,9 @@ private func pair(_ t: Double, _ a: (Double, Double), _ b: (Double, Double), beg
                watchedFromStart: began)
 }
 
-/// A pinch that also drifts and twists: everything follows the fingers at once, around the point
-/// between them.
-@Test func togetherFollowsEveryMotionAroundTheFingers() {
+/// A pinch that also drifts and twists: one transform a frame, carrying all of it, from the point
+/// between the fingers to where it moved.
+@Test func togetherFollowsEveryMotionAroundTheFingers() throws {
     var r = together()
     var out = r.process(pair(0, (1000, 700), (1200, 700), began: true))
     for step in 1...20 {
@@ -355,16 +355,21 @@ private func pair(_ t: Double, _ a: (Double, Double), _ b: (Double, Double), beg
         out += r.process(pair(d * 0.01, (1000 - d * 4, 700 + d), (1200 + d * 4, 700 + d * 3)))
     }
     out += r.process(TouchFrame(time: 0.3, fingers: []))
-    let start = out.firstIndex(of: .panBegan)!
-    #expect(Array(out[start - 1...start + 2]).dropFirst() == [.panBegan, .zoomBegan, .rotateBegan])
-    guard case .focus = out[start - 1] else { Issue.record("focus should come first"); return }
-    // Every frame from the start on brings its focus, a pan, a zoom and a rotation.
-    let focuses = out.filter { if case .focus = $0 { true } else { false } }.count
-    let pans = out.filter { if case .pan = $0 { true } else { false } }.count
-    let zooms = out.filter { if case .zoom = $0 { true } else { false } }.count
-    let rotations = out.filter { if case .rotate = $0 { true } else { false } }.count
-    #expect(focuses > 0 && [pans, zooms, rotations] == [focuses, focuses, focuses])
-    #expect(Array(out.suffix(3)) == [.panEnded, .zoomEnded, .rotateEnded])
+
+    guard case .transformBegan(let at) = try #require(out.first) else { Issue.record("should begin first"); return }
+    #expect(out.last == .transformEnded)
+    let transforms = out.compactMap { if case .transform(let t) = $0 { t } else { nil } }
+    #expect(transforms.count == out.count - 2)
+    // Chained, they add up to the whole movement.
+    let whole = transforms.dropFirst().reduce(transforms[0]) { $0.followed(by: $1) }
+    #expect(whole.from == at)
+    #expect(abs(whole.to.x - 1100) < 1e-9 && abs(whole.to.y - 700 - 2 * 20) < 1e-9)
+    // It began some steps in, once past the dead zone: the fingers were then 200 + 8k apart
+    // horizontally and 2k vertically, with k from where the point between them was.
+    let k = (at.y - 700) / 2
+    #expect(k > 0)
+    #expect(abs(whole.scale - hypot(360, 40) / hypot(200 + 8 * k, 2 * k)) < 1e-9)
+    #expect(abs(whole.degrees - (atan2(40, 360) - atan2(2 * k, 200 + 8 * k)) * 180 / .pi) < 1e-9)
     #expect(!out.contains(.tap(fingers: 2)))
 }
 

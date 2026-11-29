@@ -10,9 +10,33 @@ public enum Gesture: Equatable, Sendable {
     case zoomBegan, zoom(scale: Double), zoomEnded
     /// Clockwise as seen on the tablet, since the previous frame.
     case rotateBegan, rotate(degrees: Double), rotateEnded
-    /// With `together`: the point between the fingers, before each frame's pan, zoom and rotation.
-    /// The zoom and rotation turn around it, so what's under the fingers stays under them.
-    case focus(x: Double, y: Double)
+    /// With `together`: pan, zoom and rotation at once, around the fingers. Starts at the point
+    /// between the fingers.
+    case transformBegan(at: Point), transform(Transform), transformEnded
+}
+
+/// One frame of fingers panning, zooming and rotating together, the way a touchscreen moves the
+/// content under them: what was under the point between the fingers stays under it.
+public struct Transform: Equatable, Sendable {
+    /// The point between the fingers, before and after this frame.
+    public var from: Point
+    public var to: Point
+    /// The change in finger spread (1.1 = 10% further apart).
+    public var scale: Double
+    /// Clockwise, as seen on the tablet.
+    public var degrees: Double
+
+    public init(from: Point, to: Point, scale: Double, degrees: Double) {
+        self.from = from
+        self.to = to
+        self.scale = scale
+        self.degrees = degrees
+    }
+
+    /// One transform doing this one, then `next`.
+    public func followed(by next: Transform) -> Transform {
+        Transform(from: from, to: next.to, scale: scale * next.scale, degrees: degrees + next.degrees)
+    }
 }
 
 public struct GestureConfig: Sendable {
@@ -40,7 +64,9 @@ public struct GestureConfig: Sendable {
     /// the pen lifts off doesn't count as a gesture.
     public var penGracePeriod = 0.3
     /// Pan, zoom and rotate all at once, like on a touchscreen, instead of locking each motion to
-    /// the one that dominates. They start together as soon as any of them passes its dead zone.
+    /// the one that dominates: the gesture comes as transforms, starting as soon as any of the
+    /// three passes its dead zone. For apps that apply the motion themselves; trackpad events
+    /// can't carry it.
     public var together = false
 
     public init() {}
@@ -62,6 +88,9 @@ public struct GestureRecognizer {
     public init(config: GestureConfig = GestureConfig()) {
         self.config = config
     }
+
+    /// No touch session is running: changes to `config` apply from the next one.
+    public var isIdle: Bool { session == nil }
 
     public mutating func process(_ input: TabletInput) -> [Gesture] {
         switch input {
@@ -171,16 +200,17 @@ public struct GestureRecognizer {
         }
 
         if config.together {
-            let starting = !s.moved && (total.pan > config.panDeadZone || total.zoom > config.zoomDeadZone
-                                        || total.rotate > config.rotateDeadZone)
-            // The focus comes first, so even the start of the zoom and rotation happens around it.
-            if starting || s.moved { out.append(.focus(x: now.centroid.x, y: now.centroid.y)) }
-            if starting {
-                s.panning = true
-                s.zooming = true
-                s.rotating = true
-                out += [.panBegan, .zoomBegan, .rotateBegan]
+            if !s.transforming && (total.pan > config.panDeadZone || total.zoom > config.zoomDeadZone
+                                   || total.rotate > config.rotateDeadZone) {
+                s.transforming = true
+                out.append(.transformBegan(at: previous.centroid))
             }
+            if s.transforming && previous.spread > 0 {
+                out.append(.transform(Transform(from: previous.centroid, to: now.centroid, scale: now.spread / previous.spread,
+                                                degrees: angleDifference(now.angle, previous.angle))))
+            }
+            s.previous = now
+            return out
         } else {
             if !s.panning && total.pan > config.panDeadZone && dominates(recent.pan, recent.zoom, recent.rotate) {
                 s.panning = true
@@ -282,6 +312,7 @@ private struct Session {
     var panning = false { didSet { if panning { moved = true } } }
     var zooming = false { didSet { if zooming { moved = true } } }
     var rotating = false { didSet { if rotating { moved = true } } }
+    var transforming = false { didSet { if transforming { moved = true } } }
     var pairStart: Pair?
     var previous: Pair?
     /// The pair over the last `recentWindow` seconds, oldest first.
@@ -294,6 +325,7 @@ private struct Session {
         if panning { out.append(.panEnded); panning = false }
         if zooming { out.append(.zoomEnded); zooming = false }
         if rotating { out.append(.rotateEnded); rotating = false }
+        if transforming { out.append(.transformEnded); transforming = false }
         pairStart = nil
         previous = nil
         recent = []
