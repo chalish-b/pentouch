@@ -34,12 +34,14 @@ cp "$root/mac/Resources/Info.plist" "$app/Contents/Info.plist"
 cp "$root/android/app/build/outputs/apk/release/app-release.apk" "$app/Contents/Resources/TabletBridge.apk"
 codesign --force --sign "tablet-gestures local signing" "$app"
 
-# The Krita plugin for gestures together. Krita picks it up on its next start, once it's enabled
-# under Settings → Configure Krita → Python Plugin Manager.
-pykrita="$HOME/Library/Application Support/krita/pykrita"
-mkdir -p "$pykrita/tabletbridge"
-cp "$root/krita/tabletbridge.desktop" "$pykrita/"
-cp "$root/krita/tabletbridge/"*.py "$pykrita/tabletbridge/"
+# The Krita plugin, which takes two-finger gestures as raw motion, if Krita is here. Krita loads
+# it on its next start, once it's enabled under Settings → Configure Krita → Python Plugin Manager.
+if [[ -d "$HOME/Library/Application Support/krita" ]]; then
+    pykrita="$HOME/Library/Application Support/krita/pykrita"
+    mkdir -p "$pykrita/tabletbridge"
+    cp "$root/krita/tabletbridge.desktop" "$pykrita/"
+    cp "$root/krita/tabletbridge/"*.py "$pykrita/tabletbridge/"
+fi
 
 echo "Installed $app"
 if $running; then open "$app"; fi

@@ -42,6 +42,12 @@ public struct AreaMapping: Equatable, Sendable {
     /// Screen points per tablet pixel.
     public var scale: Double { display.width / area.width }
 
+    /// Where a tablet position lands on the display, without stopping at its edges: for the point
+    /// between two fingers, which can be outside the mapped area while the fingers pan.
+    public func unclampedScreen(_ p: Point) -> Point {
+        Point(x: display.minX + (p.x - area.minX) * scale, y: display.minY + (p.y - area.minY) * scale)
+    }
+
     /// Where a tablet position lands on the display. Positions outside the area stick to its
     /// edge, so the pen can still reach the display's edges and corners.
     public func screen(_ p: Point) -> Point {

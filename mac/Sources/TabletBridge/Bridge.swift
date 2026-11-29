@@ -43,7 +43,6 @@ final class Bridge {
     var panSpeed: Double { didSet { save(panSpeed, "panSpeed") } }
     var zoomSpeed: Double { didSet { save(zoomSpeed, "zoomSpeed") } }
     var rotateSpeed: Double { didSet { save(rotateSpeed, "rotateSpeed") } }
-
     /// Devices plugged in over USB, while switched on.
     private(set) var devices: [Device] = []
     /// The serial of the device to use, or empty to use whichever one is plugged in. Choosing
@@ -94,6 +93,9 @@ final class Bridge {
         deviceChoice = defaults.string(forKey: "device") ?? ""
         pushSpeeds()
         updateDisplay()
+        pipeline.startGestureClients { [weak self] problem in
+            Task { @MainActor in self?.problem = problem }
+        }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateDisplay() }

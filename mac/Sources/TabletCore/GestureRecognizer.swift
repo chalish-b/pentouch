@@ -10,8 +10,8 @@ public enum Gesture: Equatable, Sendable {
     case zoomBegan, zoom(scale: Double), zoomEnded
     /// Clockwise as seen on the tablet, since the previous frame.
     case rotateBegan, rotate(degrees: Double), rotateEnded
-    /// With `together`: pan, zoom and rotation at once, around the fingers. Starts at the point
-    /// between the fingers.
+    /// With `rawMotion`: pan, zoom and rotation at once, around the fingers, for an app that
+    /// applies them itself. Starts at the point between the fingers.
     case transformBegan(at: Point), transform(Transform), transformEnded
 }
 
@@ -63,11 +63,10 @@ public struct GestureConfig: Sendable {
     /// Fingers are ignored for this long after the pen was last seen, so a palm that lands just as
     /// the pen lifts off doesn't count as a gesture.
     public var penGracePeriod = 0.3
-    /// Pan, zoom and rotate all at once, like on a touchscreen, instead of locking each motion to
-    /// the one that dominates: the gesture comes as transforms, starting as soon as any of the
-    /// three passes its dead zone. For apps that apply the motion themselves; trackpad events
-    /// can't carry it.
-    public var together = false
+    /// Two-finger motion comes as transforms, for an app that applies it itself: pan, zoom and
+    /// rotation at once, the way a touchscreen moves content, from the moment the touch can no
+    /// longer be a tap. Trackpad events can't carry that. Read when a touch session starts.
+    public var rawMotion = false
 
     public init() {}
 }
@@ -89,7 +88,7 @@ public struct GestureRecognizer {
         self.config = config
     }
 
-    /// No touch session is running: changes to `config` apply from the next one.
+    /// No touch session is running, so a change to `config.rawMotion` applies to the next one.
     public var isIdle: Bool { session == nil }
 
     public mutating func process(_ input: TabletInput) -> [Gesture] {
@@ -114,7 +113,7 @@ public struct GestureRecognizer {
         let time = frame.time
         if session == nil {
             guard !frame.fingers.isEmpty else { return [] }
-            session = Session(start: time)
+            session = Session(start: time, raw: config.rawMotion)
             session!.ignored = !frame.watchedFromStart
         }
         var s = session!
@@ -141,7 +140,8 @@ public struct GestureRecognizer {
             out += s.endMotion()
         }
         if !s.ignored {
-            out += twoFingerMotion(&s, frame.fingers.count == 2 ? positioned : [:], at: time)
+            let pair = frame.fingers.count == 2 ? positioned : [:]
+            out += s.raw ? rawMotion(&s, pair, at: time) : twoFingerMotion(&s, pair, at: time)
         }
 
         if frame.fingers.isEmpty {
@@ -169,6 +169,35 @@ public struct GestureRecognizer {
             lastPenActivity = -.infinity
         }
         return session?.endMotion() ?? []
+    }
+
+    /// Raw motion: once the touch can no longer be a tap, the two fingers move the content the
+    /// way a touchscreen does, starting from where they landed, so nothing they did before the
+    /// start is lost. Each pair of fingers is its own transform: swapping a finger ends one and
+    /// starts the next, so the content can't jump between the two pairs.
+    private func rawMotion(_ s: inout Session, _ fingers: [Int: Point], at time: Double) -> [Gesture] {
+        var out: [Gesture] = []
+        guard fingers.count == 2, let start = s.pairStart, let previous = s.previous,
+              previous.ids == Pair(fingers).ids else {
+            if s.transforming {
+                out.append(.transformEnded)
+                s.transforming = false
+            }
+            let pair = fingers.count == 2 ? Pair(fingers) : nil
+            s.pairStart = pair
+            s.previous = pair
+            return out
+        }
+        let now = Pair(fingers)
+        if !s.transforming && (s.moved || s.maxTravel > config.tapMaxTravel || time - s.start > config.tapMaxDuration) {
+            s.transforming = true
+            out.append(.transformBegan(at: start.centroid))
+            out.append(.transform(Transform(from: start, to: now)))
+        } else if s.transforming {
+            out.append(.transform(Transform(from: previous, to: now)))
+        }
+        s.previous = now
+        return out
     }
 
     /// Pan, zoom and rotate from exactly two fingers. Each starts once its own movement since the
@@ -199,31 +228,17 @@ public struct GestureRecognizer {
             mine >= config.recentMinimum && mine >= config.dominance * others.max()!
         }
 
-        if config.together {
-            if !s.transforming && (total.pan > config.panDeadZone || total.zoom > config.zoomDeadZone
-                                   || total.rotate > config.rotateDeadZone) {
-                s.transforming = true
-                out.append(.transformBegan(at: previous.centroid))
-            }
-            if s.transforming && previous.spread > 0 {
-                out.append(.transform(Transform(from: previous.centroid, to: now.centroid, scale: now.spread / previous.spread,
-                                                degrees: angleDifference(now.angle, previous.angle))))
-            }
-            s.previous = now
-            return out
-        } else {
-            if !s.panning && total.pan > config.panDeadZone && dominates(recent.pan, recent.zoom, recent.rotate) {
-                s.panning = true
-                out.append(.panBegan)
-            }
-            if !s.zooming && total.zoom > config.zoomDeadZone && dominates(recent.zoom, recent.pan, recent.rotate) {
-                s.zooming = true
-                out.append(.zoomBegan)
-            }
-            if !s.rotating && total.rotate > config.rotateDeadZone && dominates(recent.rotate, recent.pan, recent.zoom) {
-                s.rotating = true
-                out.append(.rotateBegan)
-            }
+        if !s.panning && total.pan > config.panDeadZone && dominates(recent.pan, recent.zoom, recent.rotate) {
+            s.panning = true
+            out.append(.panBegan)
+        }
+        if !s.zooming && total.zoom > config.zoomDeadZone && dominates(recent.zoom, recent.pan, recent.rotate) {
+            s.zooming = true
+            out.append(.zoomBegan)
+        }
+        if !s.rotating && total.rotate > config.rotateDeadZone && dominates(recent.rotate, recent.pan, recent.zoom) {
+            s.rotating = true
+            out.append(.rotateBegan)
         }
 
         if s.panning {
@@ -264,6 +279,13 @@ private func angleDifference(_ a: Double, _ b: Double) -> Double {
 }
 
 // MARK: - State
+
+private extension Transform {
+    init(from a: Pair, to b: Pair) {
+        self.init(from: a.centroid, to: b.centroid, scale: a.spread > 0 ? b.spread / a.spread : 1,
+                  degrees: angleDifference(b.angle, a.angle))
+    }
+}
 
 /// Two fingers, identified by their ids.
 private struct Pair {
@@ -313,12 +335,17 @@ private struct Session {
     var zooming = false { didSet { if zooming { moved = true } } }
     var rotating = false { didSet { if rotating { moved = true } } }
     var transforming = false { didSet { if transforming { moved = true } } }
+    /// Raw motion for this whole session, as `config.rawMotion` was when it started.
+    let raw: Bool
     var pairStart: Pair?
     var previous: Pair?
     /// The pair over the last `recentWindow` seconds, oldest first.
     var recent: [(time: Double, pair: Pair)] = []
 
-    init(start: Double) { self.start = start }
+    init(start: Double, raw: Bool) {
+        self.start = start
+        self.raw = raw
+    }
 
     mutating func endMotion() -> [Gesture] {
         var out: [Gesture] = []

@@ -332,11 +332,11 @@ private var tablet: PenTracker {
     #expect(t.process(sample(0.55, .down, x: 1161, pressure: 0.5)).map(\.clicks) == [2])
 }
 
-// MARK: - Together
+// MARK: - Raw motion
 
-private func together() -> GestureRecognizer {
+private func rawMotion() -> GestureRecognizer {
     var config = GestureConfig()
-    config.together = true
+    config.rawMotion = true
     return GestureRecognizer(config: config)
 }
 
@@ -345,10 +345,10 @@ private func pair(_ t: Double, _ a: (Double, Double), _ b: (Double, Double), beg
                watchedFromStart: began)
 }
 
-/// A pinch that also drifts and twists: one transform a frame, carrying all of it, from the point
-/// between the fingers to where it moved.
-@Test func togetherFollowsEveryMotionAroundTheFingers() throws {
-    var r = together()
+/// A pinch that also drifts and twists: once it can't be a tap, one transform a frame carries all
+/// of it, starting from where the fingers landed, so nothing before the start is lost.
+@Test func rawMotionFollowsEveryMotionFromWhereTheFingersLanded() throws {
+    var r = rawMotion()
     var out = r.process(pair(0, (1000, 700), (1200, 700), began: true))
     for step in 1...20 {
         let d = Double(step)
@@ -356,35 +356,98 @@ private func pair(_ t: Double, _ a: (Double, Double), _ b: (Double, Double), beg
     }
     out += r.process(TouchFrame(time: 0.3, fingers: []))
 
-    guard case .transformBegan(let at) = try #require(out.first) else { Issue.record("should begin first"); return }
+    #expect(out.first == .transformBegan(at: Point(x: 1100, y: 700)))
     #expect(out.last == .transformEnded)
     let transforms = out.compactMap { if case .transform(let t) = $0 { t } else { nil } }
     #expect(transforms.count == out.count - 2)
-    // Chained, they add up to the whole movement.
+    // Chained, they add up to the whole movement since the fingers landed.
     let whole = transforms.dropFirst().reduce(transforms[0]) { $0.followed(by: $1) }
-    #expect(whole.from == at)
-    #expect(abs(whole.to.x - 1100) < 1e-9 && abs(whole.to.y - 700 - 2 * 20) < 1e-9)
-    // It began some steps in, once past the dead zone: the fingers were then 200 + 8k apart
-    // horizontally and 2k vertically, with k from where the point between them was.
-    let k = (at.y - 700) / 2
-    #expect(k > 0)
-    #expect(abs(whole.scale - hypot(360, 40) / hypot(200 + 8 * k, 2 * k)) < 1e-9)
-    #expect(abs(whole.degrees - (atan2(40, 360) - atan2(2 * k, 200 + 8 * k)) * 180 / .pi) < 1e-9)
+    #expect(whole.from == Point(x: 1100, y: 700))
+    #expect(abs(whole.to.x - 1100) < 1e-9 && abs(whole.to.y - 740) < 1e-9)
+    #expect(abs(whole.scale - hypot(360, 40) / 200) < 1e-9)
+    #expect(abs(whole.degrees - atan2(40, 360) * 180 / .pi) < 1e-9)
     #expect(!out.contains(.tap(fingers: 2)))
 }
 
-@Test func togetherStillTaps() {
-    var r = together()
+/// A small twist (10° with the fingers 200 px apart moves each finger about 17 px) still turns the
+/// content: past the time a tap can take, the fingers are a gesture whatever they did.
+@Test func rawMotionKeepsSmallTwists() {
+    var r = rawMotion()
+    var out = r.process(pair(0, (1000, 700), (1200, 700), began: true))
+    for step in 1...40 {
+        let a = Double(step) / 40 * 10 * .pi / 180
+        out += r.process(pair(Double(step) * 0.01, (1100 - 100 * cos(a), 700 - 100 * sin(a)), (1100 + 100 * cos(a), 700 + 100 * sin(a))))
+    }
+    let degrees = out.reduce(0.0) { if case .transform(let t) = $1 { $0 + t.degrees } else { $0 } }
+    #expect(abs(degrees - 10) < 1e-9)
+}
+
+/// Swapping a finger mid-gesture ends one transform and starts the next at the new pair, so the
+/// content doesn't jump by the distance between the two pairs.
+@Test func rawMotionRestartsWhenAFingerIsSwapped() {
+    var r = rawMotion()
+    var out = r.process(pair(0, (1000, 700), (1200, 700), began: true))
+    out += r.process(pair(0.4, (1050, 700), (1250, 700)))
+    out += r.process(TouchFrame(time: 0.45, fingers: [Finger(id: 1, position: Point(x: 1250, y: 700))]))
+    out += r.process(TouchFrame(time: 0.5, fingers: [Finger(id: 1, position: Point(x: 1250, y: 700)), Finger(id: 2, position: Point(x: 1550, y: 700))]))
+    out += r.process(TouchFrame(time: 0.55, fingers: [Finger(id: 1, position: Point(x: 1260, y: 700)), Finger(id: 2, position: Point(x: 1560, y: 700))]))
+    let kinds = out.map { g -> String in
+        switch g {
+        case .transformBegan(let p): "begin \(Int(p.x))"
+        case .transform(let t): "move \(Int(t.from.x))→\(Int(t.to.x))"
+        case .transformEnded: "end"
+        default: "other"
+        }
+    }
+    #expect(kinds == ["begin 1100", "move 1100→1150", "end", "begin 1400", "move 1400→1410"])
+}
+
+/// The mode is set when a touch session starts: changing it mid-session changes nothing.
+@Test func rawMotionIsChosenPerSession() {
+    var r = GestureRecognizer()
+    var out = r.process(pair(0, (1000, 700), (1200, 700), began: true))
+    r.config.rawMotion = true
+    for step in 1...20 { out += r.process(pair(Double(step) * 0.01, (1000 - Double(step) * 6, 700), (1200 + Double(step) * 6, 700))) }
+    out += r.process(TouchFrame(time: 0.3, fingers: []))
+    #expect(out.contains(.zoomBegan))
+    #expect(!out.contains { if case .transformBegan = $0 { true } else { false } })
+}
+
+// MARK: - Gesture clients
+
+@Test func gestureClientMessages() throws {
+    func object(_ data: Data) throws -> [String: Any] {
+        #expect(data.last == 0x0a)
+        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+    #expect(try object(GestureClientWire.begin(at: Point(x: 10, y: 20))) as NSDictionary == ["t": "begin", "x": 10, "y": 20])
+    let move = try object(GestureClientWire.move(Transform(from: Point(x: 1, y: 2), to: Point(x: 3, y: 4), scale: 1.5, degrees: -2)))
+    #expect(move as NSDictionary == ["t": "move", "fx": 1, "fy": 2, "tx": 3, "ty": 4, "s": 1.5, "r": -2])
+    #expect(try object(GestureClientWire.end) as NSDictionary == ["t": "end"])
+    #expect(GestureClientWire.claim(in: Data(#"{"t":"claim","on":true}"#.utf8)) == true)
+    #expect(GestureClientWire.claim(in: Data(#"{"t":"claim","on":false}"#.utf8)) == false)
+    #expect(GestureClientWire.claim(in: Data(#"{"t":"hello"}"#.utf8)) == nil)
+    #expect(GestureClientWire.claim(in: Data("garbage".utf8)) == nil)
+}
+
+@Test func unclampedScreenPointsContinuePastTheArea() {
+    let m = AreaMapping(tabletWidth: 2304, tabletHeight: 1440, display: Rect(x: 0, y: 0, width: 2560, height: 1440))!
+    #expect(m.screen(Point(x: 1152, y: 30)).y == 0)
+    #expect(m.unclampedScreen(Point(x: 1152, y: 30)).y < 0)
+}
+
+@Test func rawMotionStillTaps() {
+    var r = rawMotion()
     var out = r.process(pair(0, (1000, 700), (1200, 700), began: true))
     out += r.process(pair(0.03, (1003, 701), (1201, 702)))
     out += r.process(TouchFrame(time: 0.08, fingers: []))
     #expect(out == [.tap(fingers: 2)])
 }
 
-/// The Android recording replayed with gestures together: taps and palms behave the same.
-@Test func togetherKeepsTapsAndPalmRejection() throws {
+/// The Android recording replayed as raw motion: taps and palms behave the same.
+@Test func rawMotionKeepsTapsAndPalmRejection() throws {
     let url = try #require(Bundle.module.url(forResource: "app-session", withExtension: "txt", subdirectory: "Fixtures"))
-    var r = together()
+    var r = rawMotion()
     var gestures: [(Double, Gesture)] = []
     for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") {
         switch SessionLog.parse(line) {

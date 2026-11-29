@@ -15,6 +15,8 @@ final class InputPipeline: @unchecked Sendable {
         var recognizer = GestureRecognizer()
         var tracker = PenTracker()
         var hello: TabletHello?
+        /// The app getting the current touch session as raw motion, if one claimed it when it began.
+        var rawClient: GestureClient?
     }
 
     private var connection: Connection?
@@ -22,8 +24,6 @@ final class InputPipeline: @unchecked Sendable {
     private let gestures = GesturePoster()
     private let pen = PenPoster()
     private lazy var clients = GestureClients(queue: queue)
-    /// The app getting the current touch session as raw motion, if one claimed it when it began.
-    private var rawClient: GestureClient?
     private var display = Rect(x: 0, y: 0, width: 1, height: 1)
     private var panSpeed = 1.0
     private var recording: FileHandle?
@@ -39,7 +39,13 @@ final class InputPipeline: @unchecked Sendable {
             FileManager.default.createFile(atPath: path, contents: nil)
             recording = FileHandle(forWritingAtPath: path)
         }
-        queue.async { [self] in clients.start() }
+    }
+
+    /// Lets apps ask for gestures as raw motion. `failed` hears why, if they can't.
+    func startGestureClients(failed: @escaping @Sendable (String) -> Void) {
+        queue.async { [self] in
+            if let problem = clients.start() { failed(problem) }
+        }
     }
 
     // MARK: - From any thread
@@ -92,8 +98,8 @@ final class InputPipeline: @unchecked Sendable {
             if c.recognizer.isIdle {
                 // Each touch session goes either to an app that asked for raw motion, or out as
                 // trackpad events.
-                rawClient = clients.claimant
-                c.recognizer.config.together = rawClient != nil
+                c.rawClient = clients.claimant
+                c.recognizer.config.rawMotion = c.rawClient != nil
             }
             for gesture in c.recognizer.process(frame) { post(gesture, c) }
         case .pen(let sample):
@@ -111,16 +117,18 @@ final class InputPipeline: @unchecked Sendable {
     }
 
     private func post(_ gesture: Gesture, _ c: Connection) {
-        guard let mapping = c.tracker.mapping else { return }
         switch gesture {
         case .transformBegan(let at):
-            rawClient?.begin(at: mapping.screen(at))
+            guard let mapping = c.tracker.mapping else { return }
+            c.rawClient?.begin(at: mapping.unclampedScreen(at))
         case .transform(let t):
-            rawClient?.move(Transform(from: mapping.screen(t.from), to: mapping.screen(t.to), scale: t.scale, degrees: t.degrees))
+            guard let mapping = c.tracker.mapping else { return }
+            c.rawClient?.move(Transform(from: mapping.unclampedScreen(t.from), to: mapping.unclampedScreen(t.to),
+                                        scale: t.scale, degrees: t.degrees))
         case .transformEnded:
-            rawClient?.end()
+            c.rawClient?.end()
         default:
-            let scale = mapping.scale * panSpeed
+            let scale = (c.tracker.mapping?.scale ?? 1) * panSpeed
             gestures.post(gesture) { dx, dy in (dx * scale, dy * scale) }
         }
     }

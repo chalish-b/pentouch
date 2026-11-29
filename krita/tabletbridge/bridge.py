@@ -20,7 +20,7 @@ from krita import Extension, Krita
 from PyQt5.QtCore import QObject, QPoint, QPointF, Qt, QTimer
 from PyQt5.QtGui import QCursor
 from PyQt5.QtNetwork import QLocalSocket
-from PyQt5.QtWidgets import QApplication, QWidget
+from PyQt5.QtWidgets import QApplication, QMdiArea, QWidget
 
 SOCKET_PATH = os.path.expanduser("~/Library/Application Support/Tablet Bridge/gestures.sock")
 CANVAS_CLASSES = {"KisOpenGLCanvas2", "KisQPainterCanvas"}
@@ -54,11 +54,17 @@ class Client(QObject):
         self.claiming = False
         self.view = None
         self.widget = None
+        # The image point that stays under the fingers for the whole gesture. Pinning it once,
+        # rather than each frame, keeps Krita's rounding of the view to whole pixels from adding
+        # up and stalling slow pans.
+        self.pinned = None
         # Movement received since the last redraw, merged into one.
         self.held = None
         # Converts the zoom wanted into what Canvas.setZoomLevel takes; learned as it goes, since
         # that can differ from what Canvas.zoomLevel reports.
         self.zoom_unit = 1.0
+        # Which way Canvas.setRotation turns the view on screen; learned the same way.
+        self.rotation_sign = 1
 
         self.reconnect = QTimer(self)
         self.reconnect.setSingleShot(True)
@@ -66,6 +72,8 @@ class Client(QObject):
         self.claim_check = QTimer(self)
         self.claim_check.timeout.connect(self._update_claim)
         self.claim_check.start(CLAIM_CHECK_MS)
+        # Switching apps changes the claim right away, not at the next check.
+        QApplication.instance().applicationStateChanged.connect(self._update_claim)
         self._connect()
 
     # Connection
@@ -76,7 +84,7 @@ class Client(QObject):
 
     def _retry(self, *_):
         # Tablet Bridge isn't running, or quit: try again quietly in a moment.
-        self.view = self.widget = self.held = None
+        self.view = self.widget = self.pinned = self.held = None
         if not self.reconnect.isActive():
             self.reconnect.start(RECONNECT_MS)
 
@@ -84,9 +92,11 @@ class Client(QObject):
         self.claiming = None  # unknown to this connection: tell it
         self._update_claim()
 
-    def _update_claim(self):
+    def _update_claim(self, *_):
+        if self.socket.state() != QLocalSocket.ConnectedState:
+            return
         wanted = wants_gestures()
-        if wanted != self.claiming and self.socket.state() == QLocalSocket.ConnectedState:
+        if wanted != self.claiming:
             self.claiming = wanted
             self.socket.write((json.dumps({"t": "claim", "on": wanted}) + "\n").encode())
             self.socket.flush()
@@ -111,8 +121,12 @@ class Client(QObject):
     def _handle(self, m):
         kind = m.get("t")
         if kind == "begin":
-            self.view, self.widget = find_canvas(m["x"], m["y"])
+            self._apply()
+            self.view, self.widget = active_canvas()
             self.held = None
+            self.pinned = None
+            if self.widget is not None:
+                self.pinned = to_image(self.view).map(local(self.widget, m["x"], m["y"]))
         elif kind == "move":
             if self.held is None:
                 self.held = m
@@ -121,24 +135,33 @@ class Client(QObject):
                              "s": self.held["s"] * m["s"], "r": self.held["r"] + m["r"]}
         elif kind == "end":
             self._apply()
-            self.view = self.widget = None
+            self.view = self.widget = self.pinned = None
 
     def _apply(self):
         m, self.held = self.held, None
-        if m is None or self.view is None or self.widget is None:
+        if m is None or self.pinned is None:
             return
         canvas = self.view.canvas()
-        start = local(self.widget, m["fx"], m["fy"])
-        end = local(self.widget, m["tx"], m["ty"])
-        pinned = to_image(self.view).map(start)
         if m["s"] != 1:
             self._zoom(canvas, m["s"])
         if m["r"]:
-            # A mirrored view turns the other way on screen.
-            canvas.setRotation(canvas.rotation() + (-m["r"] if canvas.mirror() else m["r"]))
-        # Shift the view so the pinned image point is under where the fingers are now.
-        under = to_image(self.view).map(end)
-        canvas.setPreferredCenter(canvas.preferredCenter() + (pinned - under))
+            self._rotate(canvas, m["r"])
+        # Move the view so the pinned image point is under the fingers. Krita takes the view's
+        # position as an offset along the screen's axes (rotation and mirroring included), in
+        # image pixels at the current zoom, so the correction is worked out on screen.
+        fingers = local(self.widget, m["tx"], m["ty"])
+        pinned_now = to_widget(self.view).map(self.pinned)
+        scale = widget_per_image(self.view)
+        canvas.setPreferredCenter(canvas.preferredCenter() - (fingers - pinned_now) / scale)
+
+    def _rotate(self, canvas, degrees):
+        before = canvas.rotation()
+        on_screen = screen_angle(self.view)
+        canvas.setRotation(before + self.rotation_sign * degrees)
+        turned = (screen_angle(self.view) - on_screen + 180) % 360 - 180
+        if turned * degrees < 0:
+            self.rotation_sign = -self.rotation_sign
+            canvas.setRotation(before + self.rotation_sign * degrees)
 
     def _zoom(self, canvas, factor):
         wanted = widget_per_image(self.view) * factor
@@ -154,10 +177,11 @@ class Client(QObject):
 
 
 def wants_gestures():
-    """Krita is the active app and the cursor is over a canvas."""
+    """Krita is the active app and the cursor is over the canvas of the active document."""
     if QApplication.applicationState() != Qt.ApplicationActive:
         return False
-    return canvas_of(QApplication.widgetAt(QCursor.pos())) is not None
+    _, canvas = active_canvas()
+    return canvas is not None and canvas_of(QApplication.widgetAt(QCursor.pos())) is canvas
 
 
 def canvas_of(widget):
@@ -166,18 +190,19 @@ def canvas_of(widget):
     return widget
 
 
-def find_canvas(x, y):
-    """The active view, and the canvas widget at a screen point (or the visible one)."""
+def active_canvas():
+    """The active view and its canvas widget, as a pair: the canvas in the active document window."""
     window = Krita.instance().activeWindow()
     view = window.activeView() if window else None
     if view is None:
         return None, None
-    widget = canvas_of(QApplication.widgetAt(QPoint(round(x), round(y))))
-    if widget is None:
-        canvases = [w for w in window.qwindow().findChildren(QWidget)
-                    if w.metaObject().className() in CANVAS_CLASSES and w.isVisible()]
-        widget = canvases[0] if canvases else None
-    return view, widget
+    qwindow = window.qwindow()
+    area = qwindow.findChild(QMdiArea)
+    root = area.activeSubWindow() if area is not None and area.activeSubWindow() is not None else qwindow
+    for widget in root.findChildren(QWidget):
+        if widget.metaObject().className() in CANVAS_CLASSES and widget.isVisible():
+            return view, widget
+    return None, None
 
 
 def local(widget, x, y):
@@ -190,6 +215,19 @@ def to_image(view):
     """Canvas widget coordinates to image pixels."""
     to_canvas, _ = view.flakeToCanvasTransform().inverted()
     return to_canvas * view.flakeToImageTransform()
+
+
+def to_widget(view):
+    """Image pixels to canvas widget coordinates."""
+    inverse, _ = to_image(view).inverted()
+    return inverse
+
+
+def screen_angle(view):
+    """The direction of the image's x axis on screen, in degrees clockwise."""
+    t = to_widget(view)
+    a, b = t.map(QPointF(0, 0)), t.map(QPointF(1, 0))
+    return math.degrees(math.atan2(b.y() - a.y(), b.x() - a.x()))
 
 
 def widget_per_image(view):
