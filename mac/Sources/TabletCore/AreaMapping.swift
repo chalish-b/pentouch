@@ -25,7 +25,9 @@ public struct AreaMapping: Equatable, Sendable {
     /// The display, in global screen points (top-left origin, as CoreGraphics events use).
     public let display: Rect
 
-    public init(tabletWidth: Double, tabletHeight: Double, display: Rect) {
+    /// Nil for an empty tablet or display, which has nothing to map.
+    public init?(tabletWidth: Double, tabletHeight: Double, display: Rect) {
+        guard tabletWidth > 0, tabletHeight > 0, display.width > 0, display.height > 0 else { return nil }
         self.display = display
         let displayAspect = display.width / display.height
         if tabletWidth / tabletHeight > displayAspect {

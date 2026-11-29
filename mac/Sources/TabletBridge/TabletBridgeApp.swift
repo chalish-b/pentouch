@@ -27,14 +27,30 @@ struct TabletBridgeApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let bridge = Bridge()
+    private var signalSources: [DispatchSourceSignal] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // A plain `kill` turns everything off before exiting, like Quit does. Not through
+        // `NSApp.terminate`: from inside this main-queue handler, it would wait for a teardown that
+        // can't run until the handler returns.
+        signalSources = [SIGTERM, SIGINT].map { number in
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+            source.setEventHandler { [bridge] in
+                Task {
+                    await bridge.turnOff()
+                    exit(0)
+                }
+            }
+            source.resume()
+            return source
+        }
         bridge.checkAccessibility()
         bridge.turnOn()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard bridge.isOn else { return .terminateNow }
+        guard bridge.status != .off else { return .terminateNow }
         Task {
             await bridge.turnOff()
             sender.reply(toApplicationShouldTerminate: true)

@@ -35,8 +35,8 @@ struct MenuView: View {
             Divider()
 
             if bridge.displays.count > 1 {
-                Picker("Display", selection: $bridge.displayID) {
-                    Text("Main display").tag(CGDirectDisplayID(0))
+                Picker("Display", selection: $bridge.displayChoice) {
+                    Text("Main display").tag("")
                     ForEach(bridge.displays) { Text($0.name).tag($0.id) }
                 }
             }
@@ -78,6 +78,7 @@ struct MenuView: View {
         case .installing: "Installing the tablet app…"
         case .starting: "Opening the tablet app…"
         case .connected(let name): "Connected to \(name)"
+        case .stopping: "Turning off…"
         }
     }
 }

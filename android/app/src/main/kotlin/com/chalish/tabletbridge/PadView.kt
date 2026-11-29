@@ -14,9 +14,11 @@ import android.view.View
  * It draws no strokes; it reports every sample to the Mac. The system's hover pointer still shows
  * where the pen is.
  */
-class PadView(context: Context) : View(context), Link.Listener {
-    private var connected = false
-    private var area: RectF? = null
+class PadView(context: Context) : View(context) {
+    var connected = false
+        set(value) { field = value; invalidate() }
+    var area: RectF? = null
+        set(value) { field = value; invalidate() }
     private var penTouching = false
 
     private val density = resources.displayMetrics.density
@@ -44,27 +46,12 @@ class PadView(context: Context) : View(context), Link.Listener {
         super.onAttachedToWindow()
         // Every sample as soon as the panel reports it, instead of one batch per display frame.
         requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_POINTER)
-        Link.listener = this
-    }
-
-    override fun onDetachedFromWindow() {
-        if (Link.listener === this) Link.listener = null
-        super.onDetachedFromWindow()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        if (w <= 0 || h <= 0) return
         val metrics = resources.displayMetrics
         Link.setSize(Wire.hello(w, h, metrics.xdpi, metrics.ydpi))
-    }
-
-    override fun onConnected(connected: Boolean) {
-        this.connected = connected
-        invalidate()
-    }
-
-    override fun onArea(area: RectF?) {
-        this.area = area
-        invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {

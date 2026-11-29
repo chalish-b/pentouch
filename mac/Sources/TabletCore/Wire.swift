@@ -53,9 +53,9 @@ public struct PenSample: Equatable, Sendable {
         self.eraser = eraser
     }
 
-    /// Hovering or touching. Android reports the pen leaving hover range also just before the tip
-    /// touches down, so a single hover exit doesn't mean the pen is gone for good.
-    public var inRange: Bool { action != .hoverExit && action != .cancel }
+    /// Hovering or touching. A hover exit or a lift may be followed straight away by the tip
+    /// touching down or the pen hovering again, but if nothing follows, the pen is gone.
+    public var inRange: Bool { action != .hoverExit && action != .up && action != .cancel }
 }
 
 public enum Wire {

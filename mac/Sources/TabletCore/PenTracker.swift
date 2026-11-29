@@ -26,10 +26,11 @@ public struct PenEvent: Equatable, Sendable {
 
 /// Turns pen samples from the tablet into pen events on the display.
 ///
-/// Android reports the pen leaving hover range just before the tip touches down. Passing that on
-/// would make apps see the pen leave and come back at the start of every stroke, so a hover exit
-/// is held back as pending: a sample that follows cancels it, and otherwise the owner confirms it
-/// a moment later with `leaveIfStillAway(_:)`.
+/// Android reports the pen leaving hover range just before the tip touches down, and a lift can
+/// be followed by hovering or by nothing at all if the pen went straight out of range. So both a
+/// hover exit and a lift leave a pending departure: a sample that follows cancels it, and otherwise
+/// the owner confirms it a moment later with `leaveIfStillAway(_:)`. Passing hover exits straight
+/// on would make apps see the pen leave and come back at the start of every stroke.
 public struct PenTracker {
     public var mapping: AreaMapping?
 
@@ -38,8 +39,8 @@ public struct PenTracker {
     private var button = false
     private var eraser = false
     private var last: PenEvent?
-    /// Set while a hover exit is waiting to be confirmed; counts up so a late confirmation for an
-    /// earlier exit can't end a later one early.
+    /// Set while a departure is waiting to be confirmed; counts up so a late confirmation for an
+    /// earlier one can't end a later one early.
     public private(set) var pendingLeave: Int?
     private var leaveCount = 0
 
@@ -65,6 +66,12 @@ public struct PenTracker {
             return []
         }
         pendingLeave = nil
+        defer {
+            if sample.action == .up {
+                leaveCount += 1
+                pendingLeave = leaveCount
+            }
+        }
 
         var out: [PenEvent] = []
         if inProximity && sample.eraser != eraser {
@@ -95,7 +102,7 @@ public struct PenTracker {
         return out
     }
 
-    /// Confirms a hover exit if nothing happened since. Returns the events that end the pen's stay.
+    /// Confirms a departure if nothing happened since. Returns the events that end the pen's stay.
     public mutating func leaveIfStillAway(_ pending: Int) -> [PenEvent] {
         guard pendingLeave == pending else { return [] }
         pendingLeave = nil

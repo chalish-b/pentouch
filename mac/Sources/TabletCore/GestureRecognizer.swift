@@ -16,7 +16,7 @@ public struct GestureConfig: Sendable {
     /// A tap is short and keeps every finger nearly still.
     public var tapMaxDuration = 0.35
     public var tapMaxTravel = 30.0
-    /// How far fingers must move, in panel pixels, before pan, zoom and rotate start. Rotation is
+    /// How far fingers must move, in input pixels, before pan, zoom and rotate start. Rotation is
     /// measured as the arc the fingers travel, so the three are comparable.
     public var panDeadZone = 30.0
     public var zoomDeadZone = 60.0
@@ -28,8 +28,8 @@ public struct GestureConfig: Sendable {
     public var dominance = 0.6
     /// "Recent" for `dominance`: judging only the last moment of movement lets the fingers pan and
     /// then pinch without lifting. The movement in that window must also be at least `recentMinimum`
-    /// panel pixels, so drift that builds up during a long pan can't start anything once it stops.
-    /// Keep that minimum low: 8 px in 0.3 s is about 2.7 mm/s on a 249 ppi panel, so even a
+    /// input pixels, so drift that builds up during a long pan can't start anything once it stops.
+    /// Keep that minimum low: 8 px in 0.3 s is about 2.7 mm/s on the 249 ppi tablet, so even a
     /// deliberately slow drag clears it.
     public var recentWindow = 0.3
     public var recentMinimum = 8.0
@@ -125,8 +125,14 @@ public struct GestureRecognizer {
     }
 
     /// Ends any pan, zoom or rotation in progress, for when the input stream stops mid-gesture.
+    /// Nothing about the pen carries over either: by the time input resumes it may be far away,
+    /// and a tablet that restarted has a new clock.
     public mutating func finish() -> [Gesture] {
-        defer { session = nil }
+        defer {
+            session = nil
+            penInRange = false
+            lastPenActivity = -.infinity
+        }
         return session?.endMotion() ?? []
     }
 

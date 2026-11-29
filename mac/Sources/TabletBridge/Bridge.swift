@@ -8,6 +8,10 @@ import TabletCore
 /// stream the pen and fingers into the Mac, reconnecting whenever the cable comes back. Off: close
 /// the tablet app, remove the port forward, and stop adb's server if this app started it, so
 /// nothing stays connected to the tablet.
+///
+/// Each time it's switched on, one session task does all of that and owns what it sets up. Its
+/// teardown is part of the task, so switching off, quitting and a SIGTERM all just cancel it and
+/// wait for it to finish.
 @MainActor @Observable
 final class Bridge {
     enum Status: Equatable {
@@ -17,15 +21,17 @@ final class Bridge {
         case installing
         case starting
         case connected(String)
+        case stopping
     }
 
     private(set) var status = Status.off
     /// The last thing that went wrong, until the next successful connection.
     private(set) var problem: String?
     private(set) var accessibilityTrusted = AXIsProcessTrusted()
+    private(set) var displays: [Display] = []
 
     var isOn: Bool {
-        get { status != .off || run != nil }
+        get { session != nil && status != .stopping }
         set {
             if newValue { turnOn() } else { Task { await turnOff() } }
         }
@@ -35,14 +41,17 @@ final class Bridge {
     var panSpeed: Double { didSet { save(panSpeed, "panSpeed") } }
     var zoomSpeed: Double { didSet { save(zoomSpeed, "zoomSpeed") } }
     var rotateSpeed: Double { didSet { save(rotateSpeed, "rotateSpeed") } }
-    /// 0 for the main display.
-    var displayID: CGDirectDisplayID { didSet { UserDefaults.standard.set(Int(displayID), forKey: "displayID"); updateDisplay() } }
+    /// The display's UUID, or empty for the main display.
+    var displayChoice: String {
+        didSet {
+            UserDefaults.standard.set(displayChoice, forKey: "display")
+            updateDisplay()
+        }
+    }
 
     private let pipeline = InputPipeline()
-    private var run: Task<Void, Never>?
-    private var adb: Adb?
-    private var startedAdbServer = false
-    private var forwardedPort: Int?
+    /// From switching on until the session's teardown has finished.
+    private var session: Task<Void, Never>?
 
     private static let package = "com.chalish.tabletbridge"
 
@@ -51,7 +60,7 @@ final class Bridge {
         panSpeed = defaults.object(forKey: "panSpeed") as? Double ?? 1
         zoomSpeed = defaults.object(forKey: "zoomSpeed") as? Double ?? 1
         rotateSpeed = defaults.object(forKey: "rotateSpeed") as? Double ?? 1
-        displayID = CGDirectDisplayID(defaults.integer(forKey: "displayID"))
+        displayChoice = defaults.string(forKey: "display") ?? ""
         pushSpeeds()
         updateDisplay()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
@@ -72,20 +81,21 @@ final class Bridge {
     // MARK: - Displays
 
     struct Display: Identifiable, Hashable {
-        let id: CGDirectDisplayID
+        /// Stays the same across reconnects and restarts, unlike the display's number.
+        let id: String
         let name: String
-    }
-
-    var displays: [Display] {
-        NSScreen.screens.compactMap { screen in
-            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { return nil }
-            return Display(id: id, name: screen.localizedName)
-        }
+        let number: CGDirectDisplayID
     }
 
     private func updateDisplay() {
-        let id = displays.contains { $0.id == displayID } ? displayID : CGMainDisplayID()
-        let b = CGDisplayBounds(id)
+        displays = NSScreen.screens.compactMap { screen in
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
+                  let uuid = CGDisplayCreateUUIDFromDisplayID(number)?.takeRetainedValue(),
+                  let id = CFUUIDCreateString(nil, uuid) as String? else { return nil }
+            return Display(id: id, name: screen.localizedName, number: number)
+        }
+        let number = displays.first { $0.id == displayChoice }?.number ?? CGMainDisplayID()
+        let b = CGDisplayBounds(number)
         pipeline.setDisplay(Rect(x: b.minX, y: b.minY, width: b.width, height: b.height))
     }
 
@@ -109,113 +119,143 @@ final class Bridge {
     // MARK: - On and off
 
     func turnOn() {
-        guard run == nil else { return }
+        if status == .stopping, let session {
+            // Switched back on while switching off: start again once off.
+            Task {
+                await session.value
+                turnOn()
+            }
+            return
+        }
+        guard session == nil else { return }
         guard let adb = Adb.find() else {
             problem = "Couldn't find adb. Install it with: brew install android-platform-tools"
             return
         }
-        self.adb = adb
         problem = nil
         status = .waitingForTablet
-        run = Task { await connectLoop(adb) }
+        session = Task { await run(adb) }
     }
 
     func turnOff() async {
-        guard let run else { return }
-        run.cancel()
-        await run.value
-        self.run = nil
-        await withCheckedContinuation { done in
-            pipeline.queue.async { [pipeline] in
-                pipeline.detach()
-                done.resume()
-            }
+        guard let session else { return }
+        if status != .stopping {
+            status = .stopping
+            session.cancel()
         }
-        if let adb {
-            _ = try? await adb.run(["shell", "am", "force-stop", Self.package], timeout: .seconds(5))
-            if let port = forwardedPort { _ = try? await adb.run(["forward", "--remove", "tcp:\(port)"], timeout: .seconds(5)) }
-            if startedAdbServer { _ = try? await adb.run(["kill-server"], timeout: .seconds(5)) }
-        }
-        forwardedPort = nil
-        startedAdbServer = false
-        status = .off
+        await session.value
     }
 
-    private func connectLoop(_ adb: Adb) async {
+    /// What a session set up, for its teardown to undo.
+    private struct Resources {
+        var startedAdbServer = false
+        var serial: String?
+        var forwardedPort: UInt16?
+    }
+
+    private func run(_ adb: Adb) async {
+        var resources = Resources()
+        await connectLoop(adb, &resources)
+        // The loop only ends when cancelled. The teardown runs outside that cancellation, so its
+        // adb commands still run.
+        let done = resources
+        await Task.detached { await Self.tearDown(adb, done) }.value
+        status = .off
+        session = nil
+    }
+
+    nonisolated private static func tearDown(_ adb: Adb, _ r: Resources) async {
+        if let serial = r.serial {
+            let device = adb.on(serial)
+            _ = try? await device.run(["shell", "am", "force-stop", package], timeout: .seconds(5))
+            if let port = r.forwardedPort { _ = try? await device.run(["forward", "--remove", "tcp:\(port)"], timeout: .seconds(5)) }
+        }
+        if r.startedAdbServer { _ = try? await adb.run(["kill-server"], timeout: .seconds(5)) }
+    }
+
+    /// Shows progress, unless the session is already being switched off.
+    private func show(_ status: Status) {
+        if self.status != .stopping { self.status = status }
+    }
+
+    private func connectLoop(_ adb: Adb, _ r: inout Resources) async {
         if let result = try? await adb.run(["start-server"]),
            (result.output + result.errorOutput).contains("daemon started successfully") {
-            startedAdbServer = true
+            r.startedAdbServer = true
         }
         while !Task.isCancelled {
             do {
-                try await waitForTablet(adb)
-                try await installIfChanged(adb)
-                status = .starting
-                let port = try await forward(adb)
-                try await adb.run(["shell", "am", "start", "-n", "\(Self.package)/.MainActivity"])
-                let name = await deviceName(adb)
-                try await stream(port: port) { [weak self] in
-                    self?.status = .connected(name)
-                    self?.problem = nil
-                }
+                let device = adb.on(try await waitForTablet(adb))
+                r.serial = device.serial
+                try await installIfChanged(device)
+                show(.starting)
+                r.forwardedPort = try await forward(device)
+                try await device.run(["shell", "am", "start", "-n", "\(Self.package)/.MainActivity"])
+                let name = await deviceName(device)
+                try await stream(port: r.forwardedPort!, name: name)
             } catch is CancellationError {
                 return
             } catch {
                 problem = "\(error)"
             }
             if Task.isCancelled { return }
-            if let port = forwardedPort {
-                _ = try? await adb.run(["forward", "--remove", "tcp:\(port)"], timeout: .seconds(5))
-                forwardedPort = nil
+            if let port = r.forwardedPort, let serial = r.serial {
+                _ = try? await adb.on(serial).run(["forward", "--remove", "tcp:\(port)"], timeout: .seconds(5))
+                r.forwardedPort = nil
             }
-            status = .waitingForTablet
+            show(.waitingForTablet)
             try? await Task.sleep(for: .seconds(1))
         }
     }
 
-    private func waitForTablet(_ adb: Adb) async throws {
+    /// Waits for a tablet on USB and returns its serial. Wireless connections and emulators don't
+    /// count, and the same tablet over Wi-Fi as well as USB can't confuse it.
+    private func waitForTablet(_ adb: Adb) async throws -> String {
         while true {
-            try Task.checkCancellation()
-            let state = (try? await adb.run(["get-state"], timeout: .seconds(5)))
-            let text = ((state?.output ?? "") + (state?.errorOutput ?? "")).trimmingCharacters(in: .whitespacesAndNewlines)
-            if state?.succeeded == true && text == "device" { return }
-            status = text.contains("unauthorized") ? .unauthorized : .waitingForTablet
+            let result = try await adb.run(["devices", "-l"], timeout: .seconds(5))
+            var unauthorized = false
+            for line in result.output.split(whereSeparator: \.isNewline).dropFirst() {
+                let fields = line.split(whereSeparator: \.isWhitespace)
+                guard fields.count >= 2, fields.contains(where: { $0.hasPrefix("usb:") }) else { continue }
+                if fields[1] == "device" { return String(fields[0]) }
+                if fields[1] == "unauthorized" { unauthorized = true }
+            }
+            show(unauthorized ? .unauthorized : .waitingForTablet)
             try await Task.sleep(for: .seconds(1))
         }
     }
 
     /// Installs the tablet app bundled with this one, unless the tablet already has the same APK.
-    private func installIfChanged(_ adb: Adb) async throws {
+    private func installIfChanged(_ device: Adb) async throws {
         guard let apk = Bundle.main.url(forResource: "TabletBridge", withExtension: "apk"),
               let data = try? Data(contentsOf: apk) else {
             throw Adb.Failure(description: "The tablet app is missing from this app's bundle. Rebuild with scripts/build.sh.")
         }
         let local = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        let path = try await adb.run(["shell", "pm", "path", Self.package]).output
+        let path = try await device.run(["shell", "pm", "path", Self.package]).output
             .split(whereSeparator: \.isNewline).first { $0.hasPrefix("package:") }?.dropFirst("package:".count)
         if let path {
-            let installed = try await adb.run(["shell", "sha256sum", String(path)]).output.split(separator: " ").first
+            let installed = try await device.run(["shell", "sha256sum", String(path)]).output.split(separator: " ").first
             if installed.map(String.init) == local { return }
         }
-        status = .installing
-        let result = try await adb.run(["install", "-r", apk.path], timeout: .seconds(120))
+        show(.installing)
+        let result = try await device.run(["install", "-r", apk.path], timeout: .seconds(120))
         guard result.output.contains("Success") else {
             throw Adb.Failure(description: "Couldn't install the tablet app: \((result.errorOutput + result.output).trimmingCharacters(in: .whitespacesAndNewlines))")
         }
     }
 
-    private func forward(_ adb: Adb) async throws -> UInt16 {
-        let result = try await adb.run(["forward", "tcp:0", "localabstract:\(Wire.socketName)"])
+    private func forward(_ device: Adb) async throws -> UInt16 {
+        let result = try await device.run(["forward", "tcp:0", "localabstract:\(Wire.socketName)"])
         guard let port = UInt16(result.output.trimmingCharacters(in: .whitespacesAndNewlines)) else {
             throw Adb.Failure(description: "adb couldn't forward a port to the tablet: \(result.errorOutput)")
         }
-        forwardedPort = Int(port)
         return port
     }
 
-    private func deviceName(_ adb: Adb) async -> String {
+    private func deviceName(_ device: Adb) async -> String {
         for command in [["shell", "settings", "get", "global", "device_name"], ["shell", "getprop", "ro.product.model"]] {
-            let name = (try? await adb.run(command))?.output.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let name = (try? await device.run(command))?.output.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if !name.isEmpty && name != "null" { return name }
         }
         return "tablet"
@@ -223,39 +263,32 @@ final class Bridge {
 
     /// Connects to the tablet app, retrying while it starts up, then streams until the connection
     /// ends (the cable comes out, or the app is closed).
-    private func stream(port: UInt16, onConnected: @escaping @MainActor () -> Void) async throws {
+    private func stream(port: UInt16, name: String) async throws {
         let deadline = ContinuousClock.now + .seconds(10)
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()
-            if try await streamOnce(port: port, onConnected: onConnected) { return }
+            if try await streamOnce(port: port, name: name) { return }
             try await Task.sleep(for: .milliseconds(200))
         }
         throw Adb.Failure(description: "The tablet app didn't answer. Check that it opened on the tablet.")
     }
 
     /// One connection attempt. Returns whether the tablet app answered.
-    private func streamOnce(port: UInt16, onConnected: @escaping @MainActor () -> Void) async throws -> Bool {
+    private func streamOnce(port: UInt16, name: String) async throws -> Bool {
         let link = TabletLink(port: port, queue: pipeline.queue)
         let pipeline = self.pipeline
         let answered = await withTaskCancellationHandler {
             await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
-                // Only touched on the pipeline's queue.
-                let connected = Flag()
-                link.start(onMessage: { message in
-                    if !connected.value {
-                        connected.value = true
+                link.start(TabletLink.Handlers(
+                    connected: { [weak self] in
                         pipeline.attach(link)
-                        Task { @MainActor in onConnected() }
-                    }
-                    pipeline.handle(message)
-                }, onEnd: { answered in
-                    if connected.value { pipeline.detach() }
-                    done.resume(returning: answered)
-                })
-                // A connection that never says hello isn't the app; give up on it after a moment.
-                pipeline.queue.asyncAfter(deadline: .now() + 2) {
-                    if !connected.value { link.cancel() }
-                }
+                        Task { @MainActor in self?.connected(to: name) }
+                    },
+                    message: { pipeline.handle($0) },
+                    ended: { answered in
+                        if answered { pipeline.detach() }
+                        done.resume(returning: answered)
+                    }))
             }
         } onCancel: {
             link.cancel()
@@ -263,8 +296,11 @@ final class Bridge {
         try Task.checkCancellation()
         return answered
     }
-}
 
-private final class Flag: @unchecked Sendable {
-    var value = false
+    private func connected(to name: String) {
+        // Ignore a connection that finished arriving after the switch went off.
+        guard status == .starting else { return }
+        status = .connected(name)
+        problem = nil
+    }
 }

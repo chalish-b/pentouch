@@ -3,8 +3,8 @@
 # the local "tablet-gestures local signing" certificate so macOS keeps its Accessibility permission
 # across rebuilds. Installs it to ~/Applications.
 #
-# The Mac app installs the APK on the tablet itself whenever it changes, so after this script just
-# quit and reopen Tablet Bridge.
+# If Tablet Bridge is running, it's quit before the new build replaces it and opened again after.
+# It installs the new APK on the tablet itself when it reconnects.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -17,6 +17,15 @@ echo "Building the Mac app…"
 # Xcode's own Swift: a swiftly toolchain earlier on PATH may not match the installed SDK.
 (cd "$root/mac" && /usr/bin/swift build -c release --product TabletBridge)
 
+# Quit it cleanly first: overwriting a running app's signed binary gets it killed on the spot,
+# which would skip closing the tablet app.
+running=false
+if pgrep -xq TabletBridge; then
+    running=true
+    osascript -e 'quit app "Tablet Bridge"'
+    while pgrep -xq TabletBridge; do sleep 0.2; done
+fi
+
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$root/mac/.build/release/TabletBridge" "$app/Contents/MacOS/TabletBridge"
 cp "$root/mac/Resources/Info.plist" "$app/Contents/Info.plist"
@@ -24,3 +33,4 @@ cp "$root/android/app/build/outputs/apk/release/app-release.apk" "$app/Contents/
 codesign --force --sign "tablet-gestures local signing" "$app"
 
 echo "Installed $app"
+if $running; then open "$app"; fi

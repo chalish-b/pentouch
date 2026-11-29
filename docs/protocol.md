@@ -4,7 +4,7 @@ The Android app is a thin sensor: it reports every pen and finger sample, and th
 
 ## Transport
 
-The Android app listens on the abstract Unix socket `tabletbridge`. The Mac reaches it over USB with `adb forward tcp:<port> localabstract:tabletbridge` and connects to `127.0.0.1:<port>`. One Mac connection at a time; when it drops, the app goes back to waiting for the next one.
+The Android app listens on the abstract Unix socket `tabletbridge`. The Mac reaches it over USB with `adb forward tcp:<port> localabstract:tabletbridge` and connects to `127.0.0.1:<port>`. One Mac connection at a time. The app keeps the screen awake only while a Mac is connected, and closes itself when that connection ends; the Mac opens it again with `am start` on its next connection.
 
 adb accepts the TCP connection even before the app listens, then closes it. So the Mac treats a connection as established only once it has received `hello`, and retries otherwise.
 
@@ -35,7 +35,7 @@ One frame of finger input: every finger on the screen after this event, so a lif
 | Field | Type | |
 |---|---|---|
 | time | i64 | ns |
-| flags | u8 | bit 0 `began`: the first finger of a touch session just landed (`ACTION_DOWN`). bit 1 `canceled`: Android withdrew this touch, e.g. as a palm (`ACTION_CANCEL`, `FLAG_CANCELED` or a palm pointer). |
+| flags | u8 | bit 0 `began`: the first finger of a touch session just landed (`ACTION_DOWN`). bit 1 `canceled`: Android withdrew this touch, e.g. as a palm (`ACTION_CANCEL`, or a lift flagged `FLAG_CANCELED`). |
 | count | u8 | Number of fingers |
 | fingers | count × (id: u8, x: f32, y: f32) | Android pointer ids, stable while the finger stays down |
 

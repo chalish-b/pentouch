@@ -2,17 +2,29 @@ import Foundation
 import Network
 import TabletCore
 
-/// The connection to the tablet app, through the port adb forwards to it.
+/// One connection to the tablet app, through the port adb forwards to it.
 ///
-/// adb accepts a connection even when nothing listens on the tablet yet, then closes it, so a
-/// connection only counts once the app has said hello.
+/// adb accepts a connection even when nothing listens on the tablet yet, then closes it. So a
+/// connection only counts once the app has said hello, and one that stays silent is given up on.
+/// All of its state lives on `queue`.
 final class TabletLink: @unchecked Sendable {
+    struct Handlers: Sendable {
+        /// The app said hello; messages follow.
+        var connected: @Sendable () -> Void
+        /// Every message, starting with that hello.
+        var message: @Sendable (TabletMessage) -> Void
+        /// The connection is over, and whether the app ever answered. Always called exactly once.
+        var ended: @Sendable (_ answered: Bool) -> Void
+    }
+
     private let connection: NWConnection
     private let queue: DispatchQueue
+    private var handlers: Handlers?
     private var decoder = WireDecoder()
-    private var gotHello = false
+    private var answered = false
     private var ended = false
-    private var onEnd: (@Sendable (Bool) -> Void)?
+
+    private static let helloTimeout = 2.0
 
     init(port: UInt16, queue: DispatchQueue) {
         let tcp = NWProtocolTCP.Options()
@@ -22,19 +34,24 @@ final class TabletLink: @unchecked Sendable {
         self.queue = queue
     }
 
-    /// Connects and streams messages until the connection ends. Runs to the end on `queue`.
-    /// `onMessage` gets every message, the first always being hello; `onEnd` gets whether the
-    /// tablet app ever answered.
-    func start(onMessage: @escaping @Sendable (TabletMessage) -> Void, onEnd: @escaping @Sendable (Bool) -> Void) {
-        self.onEnd = onEnd
-        connection.stateUpdateHandler = { [weak self] state in
-            switch state {
-            case .failed, .cancelled: self?.end()
-            default: break
+    func start(_ handlers: Handlers) {
+        queue.async { [self] in
+            self.handlers = handlers
+            // Cancelled before it started: it's over already.
+            guard !ended else { return finish() }
+            connection.stateUpdateHandler = { [weak self] state in
+                switch state {
+                case .failed, .cancelled: self?.end()
+                default: break
+                }
+            }
+            connection.start(queue: queue)
+            receive()
+            queue.asyncAfter(deadline: .now() + Self.helloTimeout) { [weak self] in
+                guard let self, !answered else { return }
+                end()
             }
         }
-        connection.start(queue: queue)
-        receive(onMessage)
     }
 
     func send(_ data: Data) {
@@ -42,42 +59,43 @@ final class TabletLink: @unchecked Sendable {
     }
 
     func cancel() {
-        queue.async { [self] in
-            connection.cancel()
-            end()
-        }
+        queue.async { [self] in end() }
     }
 
-    private func receive(_ onMessage: @escaping @Sendable (TabletMessage) -> Void) {
+    private func receive() {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, isComplete, error in
             guard let self, !ended else { return }
             if let data {
                 decoder.append(data)
                 do {
-                    while let message = try decoder.next() {
-                        if case .hello = message { gotHello = true }
-                        // Until hello, this may not be the app at all.
-                        if gotHello { onMessage(message) }
+                    while !ended, let message = try decoder.next() {
+                        if !answered {
+                            // Until hello, this may not be the app at all.
+                            guard case .hello = message else { continue }
+                            answered = true
+                            handlers?.connected()
+                        }
+                        handlers?.message(message)
                     }
                 } catch {
-                    connection.cancel()
-                    end()
-                    return
+                    return end()
                 }
             }
-            if isComplete || error != nil {
-                connection.cancel()
-                end()
-            } else {
-                receive(onMessage)
-            }
+            if isComplete || error != nil { end() } else { receive() }
         }
     }
 
     private func end() {
         guard !ended else { return }
         ended = true
-        onEnd?(gotHello)
-        onEnd = nil
+        connection.cancel()
+        finish()
+    }
+
+    /// Reports the end once there's someone to tell.
+    private func finish() {
+        guard let handlers else { return }
+        self.handlers = nil
+        handlers.ended(answered)
     }
 }

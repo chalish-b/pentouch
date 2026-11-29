@@ -140,7 +140,7 @@ private func sample(_ t: Double, _ action: PenAction, x: Double = 1152, y: Doubl
 }
 
 private var tablet: PenTracker {
-    PenTracker(mapping: AreaMapping(tabletWidth: 2304, tabletHeight: 1440, display: Rect(x: 0, y: 0, width: 2560, height: 1440)))
+    PenTracker(mapping: AreaMapping(tabletWidth: 2304, tabletHeight: 1440, display: Rect(x: 0, y: 0, width: 2560, height: 1440))!)
 }
 
 @Test func penWithoutMappingDoesNothing() {
@@ -181,6 +181,39 @@ private var tablet: PenTracker {
     #expect(t.leaveIfStillAway(try #require(t.pendingLeave)).map(\.kind) == [.leaveProximity])
 }
 
+/// A quick lift can take the pen straight out of range, with no hover in between.
+@Test func liftWithoutHoverLeavesOnceConfirmed() throws {
+    var t = tablet
+    _ = t.process(sample(0, .down, pressure: 0.5))
+    #expect(t.process(sample(0.01, .up)).map(\.kind) == [.tipUp])
+    #expect(t.leaveIfStillAway(try #require(t.pendingLeave)).map(\.kind) == [.leaveProximity])
+}
+
+@Test func hoverAfterALiftKeepsThePenInProximity() throws {
+    var t = tablet
+    _ = t.process(sample(0, .down, pressure: 0.5))
+    _ = t.process(sample(0.01, .up))
+    let pending = try #require(t.pendingLeave)
+    #expect(t.process(sample(0.01, .hoverEnter)).map(\.kind) == [.move])
+    #expect(t.leaveIfStillAway(pending).isEmpty)
+}
+
+@Test func penLeftHoveringDoesNotOutliveTheConnection() {
+    var r = GestureRecognizer()
+    _ = r.pen(at: 100, inRange: true)
+    _ = r.finish()
+    // A restarted tablet's clock starts over, far behind the last pen activity.
+    let fingers = [Finger(id: 0, position: Point(x: 100, y: 100)), Finger(id: 1, position: Point(x: 300, y: 100))]
+    var out = r.process(TouchFrame(time: 5, fingers: fingers))
+    out += r.process(TouchFrame(time: 5.08, fingers: []))
+    #expect(out == [.tap(fingers: 2)])
+}
+
+@Test func emptyTabletOrDisplayHasNoMapping() {
+    #expect(AreaMapping(tabletWidth: 0, tabletHeight: 1440, display: Rect(x: 0, y: 0, width: 2560, height: 1440)) == nil)
+    #expect(AreaMapping(tabletWidth: 2304, tabletHeight: 1440, display: Rect(x: 0, y: 0, width: 0, height: 0)) == nil)
+}
+
 @Test func flippingToTheEraserReentersAsANewTool() {
     var t = tablet
     _ = t.process(sample(0, .hoverEnter))
@@ -192,7 +225,7 @@ private var tablet: PenTracker {
 // MARK: - Mapping
 
 @Test func wideDisplayUsesAFullWidthBand() {
-    let m = AreaMapping(tabletWidth: 2304, tabletHeight: 1440, display: Rect(x: 100, y: 0, width: 2560, height: 1440))
+    let m = AreaMapping(tabletWidth: 2304, tabletHeight: 1440, display: Rect(x: 100, y: 0, width: 2560, height: 1440))!
     #expect(m.area == Rect(x: 0, y: 72, width: 2304, height: 1296))
     #expect(m.screen(Point(x: 1152, y: 720)) == Point(x: 100 + 1280, y: 720))
     // Outside the band sticks to the display's edge, just inside it.
@@ -201,7 +234,7 @@ private var tablet: PenTracker {
 }
 
 @Test func tallDisplayUsesAFullHeightBand() {
-    let m = AreaMapping(tabletWidth: 2304, tabletHeight: 1440, display: Rect(x: 0, y: 0, width: 1440, height: 1440))
+    let m = AreaMapping(tabletWidth: 2304, tabletHeight: 1440, display: Rect(x: 0, y: 0, width: 1440, height: 1440))!
     #expect(m.area == Rect(x: 432, y: 0, width: 1440, height: 1440))
     #expect(m.scale == 1)
 }

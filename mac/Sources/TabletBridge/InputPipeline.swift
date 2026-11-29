@@ -7,18 +7,26 @@ import TabletCore
 final class InputPipeline: @unchecked Sendable {
     let queue = DispatchQueue(label: "TabletBridge.input", qos: .userInteractive)
 
-    private var recognizer = GestureRecognizer()
-    private var tracker = PenTracker()
+    /// What belongs to one connection. It starts fresh with every connection and is dropped when the
+    /// connection ends, so nothing about the pen or fingers can carry over to the next one.
+    private struct Connection {
+        let id: Int
+        let link: TabletLink
+        var recognizer = GestureRecognizer()
+        var tracker = PenTracker()
+        var hello: TabletHello?
+    }
+
+    private var connection: Connection?
+    private var connectionCount = 0
     private let gestures = GesturePoster()
     private let pen = PenPoster()
-
-    private var link: TabletLink?
-    private var hello: TabletHello?
     private var display = Rect(x: 0, y: 0, width: 1, height: 1)
     private var panSpeed = 1.0
     private var recording: FileHandle?
 
-    /// How long a hover exit waits for the tip to touch down before it counts as the pen leaving.
+    /// How long a hover exit or a lift waits for the pen to show up again before it counts as the
+    /// pen leaving.
     private let leaveDelay = 0.06
 
     init() {
@@ -30,7 +38,7 @@ final class InputPipeline: @unchecked Sendable {
         }
     }
 
-    // MARK: - From the main thread
+    // MARK: - From any thread
 
     func setDisplay(_ rect: Rect) {
         queue.async { [self] in
@@ -49,51 +57,62 @@ final class InputPipeline: @unchecked Sendable {
 
     // MARK: - On the queue
 
-    /// A new connection: messages from it come through `handle(_:)`.
+    /// A connection that said hello: messages from it come through `handle(_:)` until `detach()`.
     func attach(_ link: TabletLink) {
         dispatchPrecondition(condition: .onQueue(queue))
-        self.link = link
+        connectionCount += 1
+        connection = Connection(id: connectionCount, link: link)
     }
 
     /// The connection ended: lift the pen and close any gesture, so nothing is left held down.
     func detach() {
         dispatchPrecondition(condition: .onQueue(queue))
-        tracker.finish().forEach(pen.post)
-        recognizer.finish().forEach(post)
-        link = nil
-        hello = nil
-        tracker.mapping = nil
+        guard var c = connection.take() else { return }
+        c.tracker.finish().forEach(pen.post)
+        c.recognizer.finish().forEach { post($0, c) }
     }
 
     func handle(_ message: TabletMessage) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        // Taken out while it changes, so its state isn't copied for every sample.
+        guard var c = connection.take() else { return }
+        defer { connection = c }
         if let recording { recording.write(Data((SessionLog.line(message) + "\n").utf8)) }
         switch message {
         case .hello(let h):
-            hello = h
-            remap()
+            c.hello = h
+            remap(&c)
         case .touch(let frame):
-            recognizer.process(frame).forEach(post)
+            for gesture in c.recognizer.process(frame) { post(gesture, c) }
         case .pen(let sample):
-            recognizer.pen(at: sample.time, inRange: sample.inRange).forEach(post)
-            tracker.process(sample).forEach(pen.post)
-            if sample.action == .hoverExit, let pending = tracker.pendingLeave {
+            for gesture in c.recognizer.pen(at: sample.time, inRange: sample.inRange) { post(gesture, c) }
+            let before = c.tracker.pendingLeave
+            c.tracker.process(sample).forEach(pen.post)
+            if let pending = c.tracker.pendingLeave, pending != before {
+                let id = c.id
                 queue.asyncAfter(deadline: .now() + leaveDelay) { [self] in
-                    tracker.leaveIfStillAway(pending).forEach(pen.post)
+                    guard connection?.id == id else { return }
+                    connection!.tracker.leaveIfStillAway(pending).forEach(pen.post)
                 }
             }
         }
     }
 
-    private func post(_ gesture: Gesture) {
-        let scale = (tracker.mapping?.scale ?? 1) * panSpeed
+    private func post(_ gesture: Gesture, _ c: Connection) {
+        let scale = (c.tracker.mapping?.scale ?? 1) * panSpeed
         gestures.post(gesture) { dx, dy in (dx * scale, dy * scale) }
     }
 
-    /// Maps the tablet onto the display and shows the tablet which part that is.
     private func remap() {
-        guard let hello else { return }
-        let mapping = AreaMapping(tabletWidth: hello.width, tabletHeight: hello.height, display: display)
-        tracker.mapping = mapping
-        link?.send(Wire.area(mapping.area))
+        guard connection != nil else { return }
+        remap(&connection!)
+    }
+
+    /// Maps the tablet onto the display and shows the tablet which part that is.
+    private func remap(_ c: inout Connection) {
+        guard let hello = c.hello,
+              let mapping = AreaMapping(tabletWidth: hello.width, tabletHeight: hello.height, display: display) else { return }
+        c.tracker.mapping = mapping
+        c.link.send(Wire.area(mapping.area))
     }
 }

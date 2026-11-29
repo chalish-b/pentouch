@@ -21,12 +21,28 @@ import kotlin.concurrent.thread
  */
 object Link {
     interface Listener {
-        fun onConnected(connected: Boolean)
-        fun onArea(area: RectF?)
+        /** Whether a Mac is connected, and the part of the screen it maps (null until it says). */
+        fun onState(connected: Boolean, area: RectF?)
     }
 
-    /** Called on the main thread. */
+    /** Told on the main thread, and told the current state as soon as it's set. */
     var listener: Listener? = null
+        set(value) {
+            field = value
+            value?.onState(connected, area)
+        }
+
+    // Only touched on the main thread.
+    private var connected = false
+    private var area: RectF? = null
+
+    private fun update(connected: Boolean, area: RectF?) {
+        main.post {
+            this.connected = connected
+            this.area = area
+            listener?.onState(connected, area)
+        }
+    }
 
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var hello: ByteArray? = null
@@ -66,7 +82,7 @@ object Link {
         val queue = LinkedBlockingQueue<ByteArray>()
         hello?.let { queue.put(it) }
         outbox = queue
-        main.post { listener?.onConnected(true) }
+        update(connected = true, area = null)
 
         val writer = thread(name = "link-write", isDaemon = true) {
             try {
@@ -95,7 +111,7 @@ object Link {
                 if (type == Wire.AREA && length >= 16) {
                     val b = java.nio.ByteBuffer.wrap(payload)
                     val area = RectF(b.float, b.float, b.float, b.float)
-                    main.post { listener?.onArea(area.takeIf { it.width() > 0 && it.height() > 0 }) }
+                    update(connected = true, area = area.takeIf { it.width() > 0 && it.height() > 0 })
                 }
             }
         } catch (_: IOException) {
@@ -106,10 +122,7 @@ object Link {
         queue.offer(STOP)
         writer.join(1000)
         runCatching { socket.close() }
-        main.post {
-            listener?.onArea(null)
-            listener?.onConnected(false)
-        }
+        update(connected = false, area = null)
     }
 
     private val STOP = ByteArray(0)
