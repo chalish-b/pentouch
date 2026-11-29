@@ -23,6 +23,7 @@ final class InputPipeline: @unchecked Sendable {
     private let pen = PenPoster()
     private var display = Rect(x: 0, y: 0, width: 1, height: 1)
     private var panSpeed = 1.0
+    private var together = false
     private var recording: FileHandle?
 
     /// How long a hover exit or a lift waits for the pen to show up again before it counts as the
@@ -55,6 +56,13 @@ final class InputPipeline: @unchecked Sendable {
         }
     }
 
+    func setGesturesTogether(_ value: Bool) {
+        queue.async { [self] in
+            together = value
+            connection?.recognizer.config.together = value
+        }
+    }
+
     // MARK: - On the queue
 
     /// A connection that said hello: messages from it come through `handle(_:)` until `detach()`.
@@ -62,6 +70,7 @@ final class InputPipeline: @unchecked Sendable {
         dispatchPrecondition(condition: .onQueue(queue))
         connectionCount += 1
         connection = Connection(id: connectionCount, link: link)
+        connection!.recognizer.config.together = together
     }
 
     /// The connection ended: lift the pen and close any gesture, so nothing is left held down.
@@ -101,6 +110,12 @@ final class InputPipeline: @unchecked Sendable {
     }
 
     private func post(_ gesture: Gesture, _ c: Connection) {
+        if case .focus(let x, let y) = gesture {
+            guard let mapping = c.tracker.mapping else { return }
+            let p = mapping.screen(Point(x: x, y: y))
+            gestures.focus(at: CGPoint(x: p.x, y: p.y))
+            return
+        }
         let scale = (c.tracker.mapping?.scale ?? 1) * panSpeed
         gestures.post(gesture) { dx, dy in (dx * scale, dy * scale) }
     }

@@ -331,3 +331,63 @@ private var tablet: PenTracker {
     _ = t.process(sample(0.43, .up, x: 1160))
     #expect(t.process(sample(0.55, .down, x: 1161, pressure: 0.5)).map(\.clicks) == [2])
 }
+
+// MARK: - Together
+
+private func together() -> GestureRecognizer {
+    var config = GestureConfig()
+    config.together = true
+    return GestureRecognizer(config: config)
+}
+
+private func pair(_ t: Double, _ a: (Double, Double), _ b: (Double, Double), began: Bool = false) -> TouchFrame {
+    TouchFrame(time: t, fingers: [Finger(id: 0, position: Point(x: a.0, y: a.1)), Finger(id: 1, position: Point(x: b.0, y: b.1))],
+               watchedFromStart: began)
+}
+
+/// A pinch that also drifts and twists: everything follows the fingers at once, around the point
+/// between them.
+@Test func togetherFollowsEveryMotionAroundTheFingers() {
+    var r = together()
+    var out = r.process(pair(0, (1000, 700), (1200, 700), began: true))
+    for step in 1...20 {
+        let d = Double(step)
+        out += r.process(pair(d * 0.01, (1000 - d * 4, 700 + d), (1200 + d * 4, 700 + d * 3)))
+    }
+    out += r.process(TouchFrame(time: 0.3, fingers: []))
+    let start = out.firstIndex(of: .panBegan)!
+    #expect(Array(out[start - 1...start + 2]).dropFirst() == [.panBegan, .zoomBegan, .rotateBegan])
+    guard case .focus = out[start - 1] else { Issue.record("focus should come first"); return }
+    // Every frame from the start on brings its focus, a pan, a zoom and a rotation.
+    let focuses = out.filter { if case .focus = $0 { true } else { false } }.count
+    let pans = out.filter { if case .pan = $0 { true } else { false } }.count
+    let zooms = out.filter { if case .zoom = $0 { true } else { false } }.count
+    let rotations = out.filter { if case .rotate = $0 { true } else { false } }.count
+    #expect(focuses > 0 && [pans, zooms, rotations] == [focuses, focuses, focuses])
+    #expect(Array(out.suffix(3)) == [.panEnded, .zoomEnded, .rotateEnded])
+    #expect(!out.contains(.tap(fingers: 2)))
+}
+
+@Test func togetherStillTaps() {
+    var r = together()
+    var out = r.process(pair(0, (1000, 700), (1200, 700), began: true))
+    out += r.process(pair(0.03, (1003, 701), (1201, 702)))
+    out += r.process(TouchFrame(time: 0.08, fingers: []))
+    #expect(out == [.tap(fingers: 2)])
+}
+
+/// The Android recording replayed with gestures together: taps and palms behave the same.
+@Test func togetherKeepsTapsAndPalmRejection() throws {
+    let url = try #require(Bundle.module.url(forResource: "app-session", withExtension: "txt", subdirectory: "Fixtures"))
+    var r = together()
+    var gestures: [(Double, Gesture)] = []
+    for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") {
+        switch SessionLog.parse(line) {
+        case .touch(let frame): gestures += r.process(frame).map { (frame.time, $0) }
+        case .pen(let sample): gestures += r.pen(at: sample.time, inRange: sample.inRange).map { (sample.time, $0) }
+        default: break
+        }
+    }
+    #expect(gestures.compactMap { if case .tap(let n) = $0.1 { n } else { nil } } == [2, 2, 2, 3, 3, 3])
+    #expect(!gestures.contains { $0.0 >= 35155.5 })
+}

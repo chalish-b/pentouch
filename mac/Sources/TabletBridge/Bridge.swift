@@ -43,6 +43,13 @@ final class Bridge {
     var panSpeed: Double { didSet { save(panSpeed, "panSpeed") } }
     var zoomSpeed: Double { didSet { save(zoomSpeed, "zoomSpeed") } }
     var rotateSpeed: Double { didSet { save(rotateSpeed, "rotateSpeed") } }
+    /// Pan, zoom and rotate all at once around the fingers, instead of one at a time.
+    var gesturesTogether: Bool {
+        didSet {
+            UserDefaults.standard.set(gesturesTogether, forKey: "gesturesTogether")
+            pipeline.setGesturesTogether(gesturesTogether)
+        }
+    }
     /// Devices plugged in over USB, while switched on.
     private(set) var devices: [Device] = []
     /// The serial of the device to use, or empty to use whichever one is plugged in. Choosing
@@ -89,9 +96,11 @@ final class Bridge {
         panSpeed = defaults.object(forKey: "panSpeed") as? Double ?? 1
         zoomSpeed = defaults.object(forKey: "zoomSpeed") as? Double ?? 1
         rotateSpeed = defaults.object(forKey: "rotateSpeed") as? Double ?? 1
+        gesturesTogether = defaults.bool(forKey: "gesturesTogether")
         displayChoice = defaults.string(forKey: "display") ?? ""
         deviceChoice = defaults.string(forKey: "device") ?? ""
         pushSpeeds()
+        pipeline.setGesturesTogether(gesturesTogether)
         updateDisplay()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in

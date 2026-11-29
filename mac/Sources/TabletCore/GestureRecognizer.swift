@@ -10,6 +10,9 @@ public enum Gesture: Equatable, Sendable {
     case zoomBegan, zoom(scale: Double), zoomEnded
     /// Clockwise as seen on the tablet, since the previous frame.
     case rotateBegan, rotate(degrees: Double), rotateEnded
+    /// With `together`: the point between the fingers, before each frame's pan, zoom and rotation.
+    /// The zoom and rotation turn around it, so what's under the fingers stays under them.
+    case focus(x: Double, y: Double)
 }
 
 public struct GestureConfig: Sendable {
@@ -36,6 +39,9 @@ public struct GestureConfig: Sendable {
     /// Fingers are ignored for this long after the pen was last seen, so a palm that lands just as
     /// the pen lifts off doesn't count as a gesture.
     public var penGracePeriod = 0.3
+    /// Pan, zoom and rotate all at once, like on a touchscreen, instead of locking each motion to
+    /// the one that dominates. They start together as soon as any of them passes its dead zone.
+    public var together = false
 
     public init() {}
 }
@@ -164,17 +170,30 @@ public struct GestureRecognizer {
             mine >= config.recentMinimum && mine >= config.dominance * others.max()!
         }
 
-        if !s.panning && total.pan > config.panDeadZone && dominates(recent.pan, recent.zoom, recent.rotate) {
-            s.panning = true
-            out.append(.panBegan)
-        }
-        if !s.zooming && total.zoom > config.zoomDeadZone && dominates(recent.zoom, recent.pan, recent.rotate) {
-            s.zooming = true
-            out.append(.zoomBegan)
-        }
-        if !s.rotating && total.rotate > config.rotateDeadZone && dominates(recent.rotate, recent.pan, recent.zoom) {
-            s.rotating = true
-            out.append(.rotateBegan)
+        if config.together {
+            let starting = !s.moved && (total.pan > config.panDeadZone || total.zoom > config.zoomDeadZone
+                                        || total.rotate > config.rotateDeadZone)
+            // The focus comes first, so even the start of the zoom and rotation happens around it.
+            if starting || s.moved { out.append(.focus(x: now.centroid.x, y: now.centroid.y)) }
+            if starting {
+                s.panning = true
+                s.zooming = true
+                s.rotating = true
+                out += [.panBegan, .zoomBegan, .rotateBegan]
+            }
+        } else {
+            if !s.panning && total.pan > config.panDeadZone && dominates(recent.pan, recent.zoom, recent.rotate) {
+                s.panning = true
+                out.append(.panBegan)
+            }
+            if !s.zooming && total.zoom > config.zoomDeadZone && dominates(recent.zoom, recent.pan, recent.rotate) {
+                s.zooming = true
+                out.append(.zoomBegan)
+            }
+            if !s.rotating && total.rotate > config.rotateDeadZone && dominates(recent.rotate, recent.pan, recent.zoom) {
+                s.rotating = true
+                out.append(.rotateBegan)
+            }
         }
 
         if s.panning {

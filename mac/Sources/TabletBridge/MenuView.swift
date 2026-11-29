@@ -56,6 +56,12 @@ struct MenuView: View {
                 }
             }
 
+            Picker("Gestures", selection: $bridge.gesturesTogether) {
+                Text("One at a time").tag(false)
+                Text("Together").tag(true)
+            }
+            .pickerStyle(.segmented)
+
             Grid(alignment: .leading, verticalSpacing: 6) {
                 speed("Pan", $bridge.panSpeed)
                 speed("Zoom", $bridge.zoomSpeed)
