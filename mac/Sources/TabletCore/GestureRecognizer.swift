@@ -60,9 +60,6 @@ public struct GestureConfig: Sendable {
     /// deliberately slow drag clears it.
     public var recentWindow = 0.3
     public var recentMinimum = 8.0
-    /// Fingers are ignored for this long after the pen was last seen, so a palm that lands just as
-    /// the pen lifts off doesn't count as a gesture.
-    public var penGracePeriod = 0.3
     /// Two-finger motion comes as transforms, for an app that applies it itself: pan, zoom and
     /// rotation at once, the way a touchscreen moves content, from the moment the touch can no
     /// longer be a tap. Trackpad events can't carry that. Read when a touch session starts.
@@ -81,7 +78,6 @@ public struct GestureRecognizer {
     public var config: GestureConfig
 
     private var penInRange = false
-    private var lastPenActivity = -Double.infinity
     private var session: Session?
 
     public init(config: GestureConfig = GestureConfig()) {
@@ -94,12 +90,11 @@ public struct GestureRecognizer {
     public mutating func process(_ input: TabletInput) -> [Gesture] {
         switch input {
         case .touch(let frame): process(frame)
-        case .pen(let time, let inRange): pen(at: time, inRange: inRange)
+        case .pen(let inRange): pen(inRange: inRange)
         }
     }
 
-    public mutating func pen(at time: Double, inRange: Bool) -> [Gesture] {
-        lastPenActivity = time
+    public mutating func pen(inRange: Bool) -> [Gesture] {
         penInRange = inRange
         // The pen showing up ends a finger gesture right away, even while the fingers hold
         // still and there's no new touch frame.
@@ -135,7 +130,7 @@ public struct GestureRecognizer {
             s.maxTravel = max(s.maxTravel, distance(position, start))
         }
 
-        if !s.ignored && (frame.canceled || penInRange || time - lastPenActivity < config.penGracePeriod) {
+        if !s.ignored && (frame.canceled || penInRange) {
             s.ignored = true
             out += s.endMotion()
         }
@@ -160,13 +155,11 @@ public struct GestureRecognizer {
     }
 
     /// Ends any pan, zoom or rotation in progress, for when the input stream stops mid-gesture.
-    /// Nothing about the pen carries over either: by the time input resumes it may be far away,
-    /// and a tablet that restarted has a new clock.
+    /// The pen doesn't carry over either: by the time input resumes it may be far away.
     public mutating func finish() -> [Gesture] {
         defer {
             session = nil
             penInRange = false
-            lastPenActivity = -.infinity
         }
         return session?.endMotion() ?? []
     }

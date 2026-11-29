@@ -46,5 +46,5 @@ public struct TouchFrame: Equatable, Sendable {
 public enum TabletInput: Equatable, Sendable {
     case touch(TouchFrame)
     /// Any pen activity, and whether the pen is in range (hovering or touching).
-    case pen(time: Double, inRange: Bool)
+    case pen(inRange: Bool)
 }

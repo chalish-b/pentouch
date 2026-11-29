@@ -92,7 +92,7 @@ final class InputPipeline: @unchecked Sendable {
             }
             for gesture in c.recognizer.process(frame) { post(gesture, c) }
         case .pen(let sample):
-            for gesture in c.recognizer.pen(at: sample.time, inRange: sample.inRange) { post(gesture, c) }
+            for gesture in c.recognizer.pen(inRange: sample.inRange) { post(gesture, c) }
             let before = c.tracker.pendingLeave
             c.tracker.process(sample).forEach(pen.post)
             if let pending = c.tracker.pendingLeave, pending != before {

@@ -25,7 +25,7 @@ public struct GeteventFrames {
             if event.type == EventType.key && event.code == EventCode.penInRange {
                 penInRange = event.value != 0
             }
-            return .pen(time: event.time, inRange: penInRange)
+            return .pen(inRange: penInRange)
         }
         guard event.device == touchscreenDevice else { return nil }
 

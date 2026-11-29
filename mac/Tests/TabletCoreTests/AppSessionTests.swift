@@ -27,7 +27,7 @@ struct AppSessionTests {
             case .touch(let frame):
                 gestures += recognizer.process(frame).map { (frame.time, $0) }
             case .pen(let sample):
-                gestures += recognizer.pen(at: sample.time, inRange: sample.inRange).map { (sample.time, $0) }
+                gestures += recognizer.pen(inRange: sample.inRange).map { (sample.time, $0) }
                 pen += tracker.process(sample).map { (sample.time, $0) }
             }
         }
@@ -200,9 +200,9 @@ private var tablet: PenTracker {
 
 @Test func penLeftHoveringDoesNotOutliveTheConnection() {
     var r = GestureRecognizer()
-    _ = r.pen(at: 100, inRange: true)
+    _ = r.pen(inRange: true)
     _ = r.finish()
-    // A restarted tablet's clock starts over, far behind the last pen activity.
+    // The pen never reported leaving, but the next connection starts with it out of range.
     let fingers = [Finger(id: 0, position: Point(x: 100, y: 100)), Finger(id: 1, position: Point(x: 300, y: 100))]
     var out = r.process(TouchFrame(time: 5, fingers: fingers))
     out += r.process(TouchFrame(time: 5.08, fingers: []))
@@ -467,10 +467,49 @@ private func pair(_ t: Double, _ a: (Double, Double), _ b: (Double, Double), beg
     for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") {
         switch SessionLog.parse(line) {
         case .touch(let frame): gestures += r.process(frame).map { (frame.time, $0) }
-        case .pen(let sample): gestures += r.pen(at: sample.time, inRange: sample.inRange).map { (sample.time, $0) }
+        case .pen(let sample): gestures += r.pen(inRange: sample.inRange).map { (sample.time, $0) }
         default: break
         }
     }
     #expect(gestures.compactMap { if case .tap(let n) = $0.1 { n } else { nil } } == [2, 2, 2, 3, 3, 3])
     #expect(!gestures.contains { $0.0 >= 35155.5 })
+}
+
+/// Replays a recording of undoing straight after a stroke (seconds since boot):
+///
+/// - 44309–44323 ×10 at a natural pace: stroke, lift, two-finger tap. The fingers land 120–190 ms
+///   after the pen leaves hover range.
+/// - 44324–44332 ×11 as fast as possible. Only 2 taps reach the app, 6 and 26 ms after the pen
+///   leaves; the rest landed while it still hovered, and Samsung never delivers those.
+/// - 44336–44345 ×5 waiting about half a second before tapping. A palm brush lands first, and
+///   Android withdraws it.
+/// - 44345–44368 strokes ended by lifting the pen and hand together carelessly, without tapping.
+///   Another palm brush lands and is withdrawn. At 44357.86, 490 ms after the pen left, two
+///   contacts of uncertain origin land together for 65 ms; they look like a deliberate tap, so
+///   they count as one, as they did with the old 300 ms wait after the pen.
+///
+/// Every tap counts the moment the pen is out of range, in both trackpad and raw motion modes.
+@Test(arguments: [false, true]) func tapsRightAfterThePenLeavesCount(raw: Bool) throws {
+    let url = try #require(Bundle.module.url(forResource: "undo-after-lift", withExtension: "txt", subdirectory: "Fixtures"))
+    var r = GestureRecognizer()
+    r.config.rawMotion = raw
+    var taps: [Double] = []
+    var other: [Gesture] = []
+    for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") {
+        var out: [(Double, Gesture)] = []
+        switch SessionLog.parse(line) {
+        case .touch(let frame): out = r.process(frame).map { (frame.time, $0) }
+        case .pen(let sample): out = r.pen(inRange: sample.inRange).map { (sample.time, $0) }
+        default: break
+        }
+        for (time, gesture) in out {
+            if gesture == .tap(fingers: 2) { taps.append(time) } else { other.append(gesture) }
+        }
+    }
+    func count(_ from: Double, _ to: Double) -> Int { taps.filter { $0 >= from && $0 < to }.count }
+    #expect(count(44309, 44323) == 10)
+    #expect(count(44324, 44332) == 2)
+    #expect(count(44336, 44345) == 5)
+    #expect(taps.filter { $0 >= 44345 }.map { ($0 * 10).rounded() / 10 } == [44357.9])
+    #expect(other.isEmpty)
 }
