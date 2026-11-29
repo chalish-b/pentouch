@@ -17,6 +17,8 @@ final class Bridge {
     enum Status: Equatable {
         case off
         case waitingForTablet
+        /// More than one device is plugged in and none has been chosen.
+        case chooseDevice
         case unauthorized
         case installing
         case starting
@@ -41,6 +43,27 @@ final class Bridge {
     var panSpeed: Double { didSet { save(panSpeed, "panSpeed") } }
     var zoomSpeed: Double { didSet { save(zoomSpeed, "zoomSpeed") } }
     var rotateSpeed: Double { didSet { save(rotateSpeed, "rotateSpeed") } }
+    /// Devices plugged in over USB, while switched on.
+    private(set) var devices: [Device] = []
+    /// The serial of the device to use, or empty to use whichever one is plugged in. Choosing
+    /// another device while connected switches over to it.
+    var deviceChoice: String {
+        didSet {
+            UserDefaults.standard.set(deviceChoice, forKey: "device")
+            if let name = devices.first(where: { $0.id == deviceChoice })?.name {
+                UserDefaults.standard.set(name, forKey: "deviceName")
+            }
+            if let active = activeSerial, active != deviceChoice {
+                Task {
+                    await turnOff()
+                    turnOn()
+                }
+            }
+        }
+    }
+    /// The chosen device's name, remembered for when it isn't plugged in.
+    var deviceChoiceName: String { UserDefaults.standard.string(forKey: "deviceName") ?? deviceChoice }
+
     /// The display's UUID, or empty for the main display.
     var displayChoice: String {
         didSet {
@@ -50,6 +73,10 @@ final class Bridge {
     }
 
     private let pipeline = InputPipeline()
+    /// The device the session is using, once it picked one.
+    private var activeSerial: String?
+    /// Names already asked for, by serial: asking takes an adb command.
+    private var deviceNames: [String: String] = [:]
     /// From switching on until the session's teardown has finished.
     private var session: Task<Void, Never>?
 
@@ -61,6 +88,7 @@ final class Bridge {
         zoomSpeed = defaults.object(forKey: "zoomSpeed") as? Double ?? 1
         rotateSpeed = defaults.object(forKey: "rotateSpeed") as? Double ?? 1
         displayChoice = defaults.string(forKey: "display") ?? ""
+        deviceChoice = defaults.string(forKey: "device") ?? ""
         pushSpeeds()
         updateDisplay()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
@@ -155,7 +183,12 @@ final class Bridge {
 
     private func run(_ adb: Adb) async {
         var resources = Resources()
+        let watcher = Task { await watchDevices(adb) }
         await connectLoop(adb, &resources)
+        watcher.cancel()
+        await watcher.value
+        devices = []
+        activeSerial = nil
         // The loop only ends when cancelled. The teardown runs outside that cancellation, so its
         // adb commands still run.
         let done = resources
@@ -187,13 +220,14 @@ final class Bridge {
         }
         while !Task.isCancelled {
             do {
-                let device = adb.on(try await waitForTablet(adb))
+                let device = adb.on(try await waitForTablet())
                 r.serial = device.serial
+                activeSerial = device.serial
                 try await installIfChanged(device)
                 show(.starting)
                 r.forwardedPort = try await forward(device)
                 try await device.run(["shell", "am", "start", "-n", "\(Self.package)/.MainActivity"])
-                let name = await deviceName(device)
+                let name = deviceNames[device.serial!] ?? "tablet"
                 try await stream(port: r.forwardedPort!, name: name)
             } catch is CancellationError {
                 return
@@ -210,20 +244,64 @@ final class Bridge {
         }
     }
 
-    /// Waits for a tablet on USB and returns its serial. Wireless connections and emulators don't
-    /// count, and the same tablet over Wi-Fi as well as USB can't confuse it.
-    private func waitForTablet(_ adb: Adb) async throws -> String {
-        while true {
-            let result = try await adb.run(["devices", "-l"], timeout: .seconds(5))
-            var unauthorized = false
-            for line in result.output.split(whereSeparator: \.isNewline).dropFirst() {
-                let fields = line.split(whereSeparator: \.isWhitespace)
-                guard fields.count >= 2, fields.contains(where: { $0.hasPrefix("usb:") }) else { continue }
-                if fields[1] == "device" { return String(fields[0]) }
-                if fields[1] == "unauthorized" { unauthorized = true }
+    // MARK: - Devices
+
+    struct Device: Identifiable, Hashable {
+        /// The serial number.
+        let id: String
+        let name: String
+        /// False until USB debugging is allowed on the device.
+        let authorized: Bool
+    }
+
+    /// Keeps `devices` up to date. Only USB counts: wireless connections and emulators are left
+    /// alone, and the same tablet over Wi-Fi as well as USB can't confuse it.
+    private func watchDevices(_ adb: Adb) async {
+        while !Task.isCancelled {
+            if let result = try? await adb.run(["devices", "-l"], timeout: .seconds(5)) {
+                var found: [Device] = []
+                for line in result.output.split(whereSeparator: \.isNewline).dropFirst() {
+                    let fields = line.split(whereSeparator: \.isWhitespace)
+                    guard fields.count >= 2, fields.contains(where: { $0.hasPrefix("usb:") }) else { continue }
+                    let serial = String(fields[0]), authorized = fields[1] == "device"
+                    let model = fields.first { $0.hasPrefix("model:") }.map { $0.dropFirst(6).replacingOccurrences(of: "_", with: " ") }
+                    if authorized && deviceNames[serial] == nil {
+                        deviceNames[serial] = await deviceName(adb.on(serial))
+                    }
+                    found.append(Device(id: serial, name: deviceNames[serial] ?? model ?? serial, authorized: authorized))
+                }
+                if found != devices { devices = found }
             }
-            show(unauthorized ? .unauthorized : .waitingForTablet)
-            try await Task.sleep(for: .seconds(1))
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    /// The device to connect to: the chosen one if it's plugged in, or the only one plugged in if
+    /// none was chosen. A chosen device that's missing is waited for, rather than switching to
+    /// whatever else is plugged in.
+    private var selectedDevice: Device? {
+        let ready = devices.filter(\.authorized)
+        if !deviceChoice.isEmpty { return ready.first { $0.id == deviceChoice } }
+        return ready.count == 1 ? ready[0] : nil
+    }
+
+    /// Whether the menu should offer a choice of devices.
+    var offersDeviceChoice: Bool {
+        devices.count > 1 || (!deviceChoice.isEmpty && !devices.isEmpty && !devices.contains { $0.id == deviceChoice })
+    }
+
+    /// Waits until there's a device to use and returns its serial.
+    private func waitForTablet() async throws -> String {
+        while true {
+            if let device = selectedDevice { return device.id }
+            if devices.contains(where: { !$0.authorized }) {
+                show(.unauthorized)
+            } else if deviceChoice.isEmpty && devices.count > 1 {
+                show(.chooseDevice)
+            } else {
+                show(.waitingForTablet)
+            }
+            try await Task.sleep(for: .milliseconds(300))
         }
     }
 

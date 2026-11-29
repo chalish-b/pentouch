@@ -32,6 +32,20 @@ struct MenuView: View {
                 }
             }
 
+            if bridge.offersDeviceChoice {
+                Picker("Device", selection: $bridge.deviceChoice) {
+                    if bridge.deviceChoice.isEmpty {
+                        Text("Choose a device").tag("")
+                    }
+                    ForEach(bridge.devices) { device in
+                        Text(device.authorized ? device.name : "\(device.name) (not allowed yet)").tag(device.id)
+                    }
+                    if !bridge.deviceChoice.isEmpty && !bridge.devices.contains(where: { $0.id == bridge.deviceChoice }) {
+                        Text("\(bridge.deviceChoiceName) (not plugged in)").tag(bridge.deviceChoice)
+                    }
+                }
+            }
+
             Divider()
 
             if bridge.displays.count > 1 {
@@ -73,7 +87,9 @@ struct MenuView: View {
     private var statusText: String {
         switch bridge.status {
         case .off: "Off"
-        case .waitingForTablet: "Waiting for the tablet…"
+        case .waitingForTablet:
+            bridge.deviceChoice.isEmpty ? "Waiting for the tablet…" : "Waiting for \(bridge.deviceChoiceName)…"
+        case .chooseDevice: "Several devices are plugged in"
         case .unauthorized: "Allow USB debugging on the tablet"
         case .installing: "Installing the tablet app…"
         case .starting: "Opening the tablet app…"
