@@ -69,8 +69,11 @@ object Link {
 
     /** The view's size, sent now and to every Mac that connects later. */
     fun setSize(message: ByteArray) {
-        hello = message
-        send(message)
+        // Together with a new connection's setup, so the size can't slip in between and be missed.
+        synchronized(this) {
+            hello = message
+            outbox?.offer(message)
+        }
     }
 
     /** Drops the message when no Mac is connected. */
@@ -80,8 +83,10 @@ object Link {
 
     private fun serve(socket: LocalSocket) {
         val queue = LinkedBlockingQueue<ByteArray>()
-        hello?.let { queue.put(it) }
-        outbox = queue
+        synchronized(this) {
+            hello?.let { queue.put(it) }
+            outbox = queue
+        }
         update(connected = true, area = null)
 
         val writer = thread(name = "link-write", isDaemon = true) {

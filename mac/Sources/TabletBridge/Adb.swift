@@ -32,7 +32,9 @@ struct Adb: Sendable {
     }
 
     /// Runs a command, stopping it when the task is cancelled (throwing `CancellationError`) or
-    /// when the timeout passes.
+    /// when the timeout passes. A command that finished on its own returns its result even if the
+    /// task was cancelled meanwhile, so the caller can still record what it did, like a port it
+    /// forwarded, for the teardown to undo.
     @discardableResult
     func run(_ arguments: [String], timeout: Duration = .seconds(20)) async throws -> Result {
         let process = Process()
@@ -72,7 +74,7 @@ struct Adb: Sendable {
         } onCancel: {
             launch.stop()
         }
-        try Task.checkCancellation()
+        if Task.isCancelled && process.terminationReason == .uncaughtSignal { throw CancellationError() }
         return result
     }
 }
