@@ -3,10 +3,13 @@ the way a touchscreen does.
 
 Tablet Bridge sends gestures to every app as trackpad events, and Krita only takes one trackpad
 gesture at a time: a pinch can't also pan or rotate. So this plugin connects to Tablet Bridge as a
-gesture client and claims the gestures while Krita wants them, that is while Krita is the active
-app and the cursor is over a canvas. Tablet Bridge then sends the fingers' motion here instead of
-trackpad events, and each frame is applied so that the image point under the fingers stays under
-them. Over dockers, or with another app in front, gestures stay ordinary trackpad gestures.
+gesture client and claims the gestures while Krita is the active app. Tablet Bridge then sends the
+fingers' motion here instead of trackpad events, and each frame moves the active canvas so that the
+image point under the fingers stays under them, wherever the cursor is. With another app in front,
+gestures stay ordinary trackpad gestures.
+
+Nothing here runs while the user draws: the claim only changes when Krita gains or loses focus, so
+there's nothing to poll. Work on Krita's UI thread competes with the strokes being drawn.
 
 The protocol is in docs/protocol.md of the Tablet Bridge repo ("Gesture clients"): JSON lines over
 a Unix socket, positions in global screen points.
@@ -18,14 +21,12 @@ import os
 
 from krita import Extension, Krita
 from PyQt5.QtCore import QObject, QPoint, QPointF, Qt, QTimer
-from PyQt5.QtGui import QCursor
 from PyQt5.QtNetwork import QLocalSocket
 from PyQt5.QtWidgets import QApplication, QMdiArea, QWidget
 
 SOCKET_PATH = os.path.expanduser("~/Library/Application Support/Tablet Bridge/gestures.sock")
 CANVAS_CLASSES = {"KisOpenGLCanvas2", "KisQPainterCanvas"}
 RECONNECT_MS = 2000
-CLAIM_CHECK_MS = 100
 
 
 class TabletBridgeExtension(Extension):
@@ -58,6 +59,9 @@ class Client(QObject):
         # rather than each frame, keeps Krita's rounding of the view to whole pixels from adding
         # up and stalling slow pans.
         self.pinned = None
+        # From the fingers to the point the gesture pivots around: zero, unless the fingers began
+        # beyond the canvas's edge, which would pivot around a point nobody can see.
+        self.offset = QPointF()
         # Movement received since the last redraw, merged into one.
         self.held = None
         # Converts the zoom wanted into what Canvas.setZoomLevel takes; learned as it goes, since
@@ -69,10 +73,6 @@ class Client(QObject):
         self.reconnect = QTimer(self)
         self.reconnect.setSingleShot(True)
         self.reconnect.timeout.connect(self._connect)
-        self.claim_check = QTimer(self)
-        self.claim_check.timeout.connect(self._update_claim)
-        self.claim_check.start(CLAIM_CHECK_MS)
-        # Switching apps changes the claim right away, not at the next check.
         QApplication.instance().applicationStateChanged.connect(self._update_claim)
         self._connect()
 
@@ -97,7 +97,7 @@ class Client(QObject):
     def _update_claim(self, *_):
         if self.socket.state() != QLocalSocket.ConnectedState:
             return
-        wanted = wants_gestures()
+        wanted = QApplication.applicationState() == Qt.ApplicationActive
         if wanted != self.claiming:
             self.claiming = wanted
             self.socket.write((json.dumps({"t": "claim", "on": wanted}) + "\n").encode())
@@ -128,7 +128,12 @@ class Client(QObject):
             self.held = None
             self.pinned = None
             if self.widget is not None:
-                self.pinned = to_image(self.view).map(local(self.widget, m["x"], m["y"]))
+                # Pulled onto the canvas once, for the whole gesture: clamping every move instead
+                # would stall a pan at the edge.
+                p, r = local(self.widget, m["x"], m["y"]), self.widget.rect()
+                pivot = QPointF(min(max(p.x(), 0), r.width()), min(max(p.y(), 0), r.height()))
+                self.offset = pivot - p
+                self.pinned = to_image(self.view).map(pivot)
         elif kind == "move":
             if self.held is None:
                 self.held = m
@@ -151,7 +156,7 @@ class Client(QObject):
         # Move the view so the pinned image point is under the fingers. Krita takes the view's
         # position as an offset along the screen's axes (rotation and mirroring included), in
         # image pixels at the current zoom, so the correction is worked out on screen.
-        fingers = local(self.widget, m["tx"], m["ty"])
+        fingers = local(self.widget, m["tx"], m["ty"]) + self.offset
         pinned_now = to_widget(self.view).map(self.pinned)
         scale = widget_per_image(self.view)
         canvas.setPreferredCenter(canvas.preferredCenter() - (fingers - pinned_now) / scale)
@@ -176,20 +181,6 @@ class Client(QObject):
             # Only keep it if it worked: at Krita's zoom limits nothing will.
             if abs(widget_per_image(self.view) / wanted - 1) <= 0.005:
                 self.zoom_unit = learned
-
-
-def wants_gestures():
-    """Krita is the active app and the cursor is over the canvas of the active document."""
-    if QApplication.applicationState() != Qt.ApplicationActive:
-        return False
-    _, canvas = active_canvas()
-    return canvas is not None and canvas_of(QApplication.widgetAt(QCursor.pos())) is canvas
-
-
-def canvas_of(widget):
-    while widget is not None and widget.metaObject().className() not in CANVAS_CLASSES:
-        widget = widget.parentWidget()
-    return widget
 
 
 def active_canvas():
