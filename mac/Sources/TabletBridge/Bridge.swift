@@ -179,8 +179,10 @@ final class Bridge {
     }
 
     private func connectLoop(_ adb: Adb, _ r: inout Resources) async {
-        if let result = try? await adb.run(["start-server"]),
-           (result.output + result.errorOutput).contains("daemon started successfully") {
+        // Not cancellable: switching off mid-way would lose whether this started the server, and
+        // the teardown needs that to stop it.
+        let started = await Task.detached { try? await adb.run(["start-server"]) }.value
+        if let started, (started.output + started.errorOutput).contains("daemon started successfully") {
             r.startedAdbServer = true
         }
         while !Task.isCancelled {

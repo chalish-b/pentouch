@@ -16,6 +16,8 @@ echo "Building the Android app…"
 echo "Building the Mac app…"
 # Xcode's own Swift: a swiftly toolchain earlier on PATH may not match the installed SDK.
 (cd "$root/mac" && /usr/bin/swift build -c release --product TabletBridge)
+# The gestures-only tool that tablet-draw.sh runs beside VirtualTablet.
+(cd "$root/mac" && /usr/bin/swift build -c release --product tablet-gestures)
 
 # Quit it cleanly first: overwriting a running app's signed binary gets it killed on the spot,
 # which would skip closing the tablet app.
