@@ -1,0 +1,30 @@
+# Tablet Bridge
+
+Turns an Android tablet with a pen into a screenless drawing tablet for the Mac. It's made for drawing while looking at the monitor, mainly in Krita.
+
+VirtualTablet is still installed and used now and then. `tablet-draw.sh` runs it with the `tablet-gestures` tool, which reads gestures with `getevent` and shares the recognizer through `GeteventFrames`. Keep that path working.
+
+## Decisions to keep
+
+- **The drawing experience comes first.** Pen input must stay immediate and exact, with no smoothing, dead zones or held-back movement, even when that would fix something elsewhere in macOS. For example, a sliding second tap can turn a Finder double-click into a drag, and that's accepted.
+- **The Android app is a thin sensor.** It reports every sample and decides nothing, so tuning never needs a new APK. It keeps `targetSdk` 35 because from 36 on, Android ignores orientation locks on large screens. The S Pen's own hover pointer must stay visible on the tablet; the user asked for it.
+- **No app-specific code in the bridge.** Gestures go to every app as trackpad events. Apps that can do better connect as gesture clients and claim raw motion (see `docs/protocol.md`). The user rejected the bridge checking which app is in front, and rejected special cases for named apps. App knowledge belongs in that app's plugin.
+- **Raw motion pivots around the fingers, not the cursor.** It starts as soon as the touch can't be a tap, with no rotation snapping or extra thresholds. Add those only if the user asks after using it.
+- **"Off" leaves nothing behind.** Off, Quit and SIGTERM close the tablet app, remove the port forward, and stop adb's server only if Tablet Bridge started it. The user doesn't want background services, launch agents or anything always on. One switch, in one app.
+- **Settings stay minimal.** The gesture speed sliders and the gestures-together switch were removed as unneeded. Don't add settings speculatively.
+
+## Things learned the hard way
+
+- **Krita takes one trackpad gesture at a time.** Its shortcut matcher runs one native gesture and drops scrolling while it's active. That's why raw motion and the plugin exist; no tuning of trackpad events fixes it.
+- **Krita's Python API has a quirk in the canvas view position.** `Canvas.setPreferredCenter` and `preferredCenter` convert with zoom only, but Krita applies the value as an offset along the screen's axes, after rotation and mirroring. The plugin therefore corrects the pan in widget coordinates. It pins one image point per gesture, so Krita's snapping of the view to device pixels can't stall slow pans. It also learns the zoom units and the rotation direction from what Krita actually does.
+- **The pen's tilt convention** was matched against VirtualTablet's output for the same pen posture.
+- **Android reports the pen leaving hover range just before the tip touches down.** The tracker holds hover exits (and lifts) back for a moment, so apps don't see the pen leave and return on every stroke.
+- **Raw `getevent` input has kernel quirks:** positions aren't resent for repeated taps in the same spot, and lifts can be lost. These live only in `GeteventFrames`, never in the recognizer.
+
+## Working on it
+
+- **Build with `scripts/build.sh`.** It builds the APK with Android Studio's JDK, uses Xcode's `/usr/bin/swift` (the swiftly toolchain first on `PATH` doesn't work with the installed SDK), installs the app and the Krita plugin, and restarts a running app. The Mac app reinstalls the APK on the tablet whenever its hash changes. Krita only loads plugin changes after a restart.
+- **The app is signed with the self-signed "tablet-gestures local signing" certificate** so its Accessibility permission survives rebuilds. Don't switch to ad-hoc signing.
+- **The tablet is a real device the user may be drawing on.** Don't run adb, open apps, or send input while they're testing; ask them to run a test instead. They'll happily draw or gesture on request.
+- **Diagnose from recordings before changing thresholds or logic.** Run the app with `TABLET_BRIDGE_RECORD=<file>` and ask the user to repeat what went wrong. Real recordings are also test fixtures. Most past fixes came from replaying one.
+- **Review before handing work over.** The user tests only after reviews are settled, not while they run.
