@@ -317,3 +317,17 @@ private var tablet: PenTracker {
     #expect(up.map(\.clicks) == [1])
     #expect(t.process(sample(0.03, .hoverMove, x: 1200)).map(\.clicks) == [0])
 }
+
+/// A tap right after a stroke, near where the stroke began, is a single click: only taps start
+/// double taps. The same goes for a contact the tablet cancelled.
+@Test func strokesAndCancelledContactsDontStartDoubleTaps() {
+    var t = tablet
+    _ = t.process(sample(0, .down, pressure: 0.5))
+    _ = t.process(sample(0.05, .move, x: 1200, pressure: 0.5))
+    _ = t.process(sample(0.10, .up, x: 1200))
+    #expect(t.process(sample(0.30, .down, x: 1160, pressure: 0.5)).map(\.clicks) == [1])
+    _ = t.process(sample(0.32, .cancel, x: 1160))
+    #expect(t.process(sample(0.40, .down, x: 1160, pressure: 0.5)).map(\.clicks) == [0, 1])  // back in range, then down
+    _ = t.process(sample(0.43, .up, x: 1160))
+    #expect(t.process(sample(0.55, .down, x: 1161, pressure: 0.5)).map(\.clicks) == [2])
+}

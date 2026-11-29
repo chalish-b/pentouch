@@ -47,6 +47,9 @@ public struct PenTracker {
     private var eraser = false
     private var last: PenEvent?
     private var clicks = 0
+    /// The tip's current contact: when and where it touched down, and how far it has moved since.
+    private var contact: (time: Double, start: Point, travel: Double)?
+    /// The last contact that was a tap, which the next one can make a double tap.
     private var lastTap: (time: Double, position: Point)?
     /// Set while a departure is waiting to be confirmed; counts up so a late confirmation for an
     /// earlier one can't end a later one early.
@@ -101,8 +104,10 @@ public struct PenTracker {
         }
         if tipNow != tip {
             tip = tipNow
-            if tipNow { countClick(sample) }
+            if tipNow { touchDown(sample) } else { lift(sample) }
             out.append(event(tipNow ? .tipDown : .tipUp))
+        } else if tip, let c = contact {
+            contact!.travel = max(c.travel, hypot(sample.position.x - c.start.x, sample.position.y - c.start.y))
         }
         if out.isEmpty || out.last?.kind == .enterProximity {
             out.append(event(.move))
@@ -112,14 +117,25 @@ public struct PenTracker {
         return out
     }
 
-    private mutating func countClick(_ sample: PenSample) {
+    private mutating func touchDown(_ sample: PenSample) {
         if let last = lastTap, sample.time - last.time <= clickInterval,
            hypot(sample.position.x - last.position.x, sample.position.y - last.position.y) <= clickRadius {
             clicks += 1
         } else {
             clicks = 1
         }
-        lastTap = (sample.time, sample.position)
+        contact = (sample.time, sample.position, 0)
+    }
+
+    /// Only a tap can start a double tap: a stroke, or a contact that was cancelled, can't.
+    private mutating func lift(_ sample: PenSample) {
+        if let c = contact, sample.action == .up,
+           max(c.travel, hypot(sample.position.x - c.start.x, sample.position.y - c.start.y)) <= clickRadius {
+            lastTap = (c.time, c.start)
+        } else {
+            lastTap = nil
+        }
+        contact = nil
     }
 
     /// Confirms a departure if nothing happened since. Returns the events that end the pen's stay.
@@ -141,6 +157,8 @@ public struct PenTracker {
         e.pressure = 0
         if tip {
             tip = false
+            contact = nil
+            lastTap = nil
             e.tip = false
             e.kind = .tipUp
             out.append(e)
