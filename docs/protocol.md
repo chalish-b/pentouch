@@ -1,0 +1,65 @@
+# Tablet ↔ Mac protocol
+
+The Android app is a thin sensor: it reports every pen and finger sample, and the Mac decides what they mean. All recognition, mapping and settings live on the Mac, so tuning never needs a new APK.
+
+## Transport
+
+The Android app listens on the abstract Unix socket `tabletbridge`. The Mac reaches it over USB with `adb forward tcp:<port> localabstract:tabletbridge` and connects to `127.0.0.1:<port>`. One Mac connection at a time; when it drops, the app goes back to waiting for the next one.
+
+adb accepts the TCP connection even before the app listens, then closes it. So the Mac treats a connection as established only once it has received `hello`, and retries otherwise.
+
+## Framing
+
+Every message is `type: u8`, `length: u16`, then `length` bytes of payload. Numbers are big-endian; floats are IEEE 754 single precision. A reader skips messages with an unknown type, and ignores extra payload bytes past the fields it knows, so either side can add fields at the end.
+
+Times are Android's `uptime` clock in nanoseconds (`MotionEvent.getEventTimeNanos`), the same clock for pen and fingers. Positions are in pixels of the app's fullscreen view, in its current orientation (always landscape).
+
+## Tablet → Mac
+
+### `hello` (1)
+
+Sent first on every connection, and again whenever the view changes size.
+
+| Field | Type | |
+|---|---|---|
+| version | u16 | Protocol version, currently 1 |
+| width | u16 | View width in pixels |
+| height | u16 | View height in pixels |
+| xdpi | f32 | Physical pixels per inch, horizontally |
+| ydpi | f32 | Physical pixels per inch, vertically |
+
+### `touch` (2)
+
+One frame of finger input: every finger on the screen after this event, so a lifted finger is simply absent. A `MotionEvent` with batched history sends one frame per historical sample first.
+
+| Field | Type | |
+|---|---|---|
+| time | i64 | ns |
+| flags | u8 | bit 0 `began`: the first finger of a touch session just landed (`ACTION_DOWN`). bit 1 `canceled`: Android withdrew this touch, e.g. as a palm (`ACTION_CANCEL`, `FLAG_CANCELED` or a palm pointer). |
+| count | u8 | Number of fingers |
+| fingers | count × (id: u8, x: f32, y: f32) | Android pointer ids, stable while the finger stays down |
+
+### `pen` (3)
+
+One pen sample. Batched history is sent as separate samples, oldest first.
+
+| Field | Type | |
+|---|---|---|
+| time | i64 | ns |
+| action | u8 | 0 hover enter, 1 hover move, 2 hover exit, 3 down, 4 move, 5 up, 6 cancel. A side-button press or release is sent as a move (4) while touching, otherwise a hover move (1). |
+| x, y | f32 | |
+| pressure | f32 | 0–1 while touching, 0 while hovering |
+| tilt | f32 | Radians from perpendicular (`AXIS_TILT`) |
+| orientation | f32 | Radians, direction the pen's top points, clockwise from up (`AXIS_ORIENTATION`) |
+| buttons | u8 | bit 0: side button held |
+| tool | u8 | 1 pen tip, 2 eraser |
+
+## Mac → tablet
+
+### `area` (16)
+
+The part of the view that maps onto the Mac display, drawn as an outline on the tablet. Zero width or height clears it.
+
+| Field | Type | |
+|---|---|---|
+| left, top, right, bottom | f32 | View pixels |
