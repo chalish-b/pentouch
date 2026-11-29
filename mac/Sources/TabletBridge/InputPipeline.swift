@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import MacInput
 import TabletCore
 
@@ -81,6 +81,8 @@ final class InputPipeline: @unchecked Sendable {
         switch message {
         case .hello(let h):
             c.hello = h
+            c.tracker.clickInterval = NSEvent.doubleClickInterval
+            c.tracker.clickRadius = 1.5 / 25.4 * (h.xdpi + h.ydpi) / 2
             remap(&c)
         case .touch(let frame):
             for gesture in c.recognizer.process(frame) { post(gesture, c) }

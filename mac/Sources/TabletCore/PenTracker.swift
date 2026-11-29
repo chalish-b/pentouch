@@ -22,6 +22,8 @@ public struct PenEvent: Equatable, Sendable {
     public var tip: Bool
     public var button: Bool
     public var eraser: Bool
+    /// While the tip is down: 1 for a single tap, 2 for the second tap of a double tap, and so on.
+    public var clicks = 0
 }
 
 /// Turns pen samples from the tablet into pen events on the display.
@@ -33,12 +35,19 @@ public struct PenEvent: Equatable, Sendable {
 /// on would make apps see the pen leave and come back at the start of every stroke.
 public struct PenTracker {
     public var mapping: AreaMapping?
+    /// Taps count as a double tap when the second lands within this long after the first and
+    /// within `clickRadius` tablet pixels of it. A pen never lands twice on the same spot the way
+    /// a mouse clicks twice without moving, so the radius is about a millimetre and a half.
+    public var clickInterval = 0.5
+    public var clickRadius = 15.0
 
     private var inProximity = false
     private var tip = false
     private var button = false
     private var eraser = false
     private var last: PenEvent?
+    private var clicks = 0
+    private var lastTap: (time: Double, position: Point)?
     /// Set while a departure is waiting to be confirmed; counts up so a late confirmation for an
     /// earlier one can't end a later one early.
     public private(set) var pendingLeave: Int?
@@ -57,7 +66,7 @@ public struct PenTracker {
         func event(_ kind: PenEvent.Kind) -> PenEvent {
             PenEvent(kind: kind, location: location, pressure: tip ? min(max(sample.pressure, 0), 1) : 0,
                      tiltX: -lean * sin(sample.orientation), tiltY: -lean * cos(sample.orientation),
-                     tip: tip, button: button, eraser: eraser)
+                     tip: tip, button: button, eraser: eraser, clicks: tip || kind == .tipUp ? clicks : 0)
         }
 
         if sample.action == .hoverExit {
@@ -92,6 +101,7 @@ public struct PenTracker {
         }
         if tipNow != tip {
             tip = tipNow
+            if tipNow { countClick(sample) }
             out.append(event(tipNow ? .tipDown : .tipUp))
         }
         if out.isEmpty || out.last?.kind == .enterProximity {
@@ -100,6 +110,16 @@ public struct PenTracker {
         last = out.last
         if sample.action == .cancel { out += leave() }
         return out
+    }
+
+    private mutating func countClick(_ sample: PenSample) {
+        if let last = lastTap, sample.time - last.time <= clickInterval,
+           hypot(sample.position.x - last.position.x, sample.position.y - last.position.y) <= clickRadius {
+            clicks += 1
+        } else {
+            clicks = 1
+        }
+        lastTap = (sample.time, sample.position)
     }
 
     /// Confirms a departure if nothing happened since. Returns the events that end the pen's stay.

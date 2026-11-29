@@ -284,3 +284,36 @@ private var tablet: PenTracker {
         #expect(SessionLog.parse(line).map(SessionLog.line) == line)
     }
 }
+
+/// Double taps on folders in Finder and some single taps, in two rounds (recorded with the Android
+/// app). A pen's second tap lands up to about half a millimetre from the first. In the second
+/// round, one double tap had a third tap, one was too slow to count (two single taps), and one
+/// landed 6 screen points apart, which a mouse-sized tolerance missed.
+@Test func doubleTapsCountAsDoubleClicks() throws {
+    let url = try #require(Bundle.module.url(forResource: "double-taps", withExtension: "txt", subdirectory: "Fixtures"))
+    var tracker = PenTracker()
+    tracker.clickRadius = 1.5 / 25.4 * 249
+    var clicks: [Int] = []
+    for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") {
+        switch try #require(SessionLog.parse(line)) {
+        case .hello(let h):
+            tracker.mapping = AreaMapping(tabletWidth: h.width, tabletHeight: h.height, display: Rect(x: 0, y: 0, width: 2560, height: 1440))
+        case .pen(let sample):
+            clicks += tracker.process(sample).filter { $0.kind == .tipDown }.map(\.clicks)
+        case .touch:
+            break
+        }
+    }
+    #expect(clicks == [1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 1, 1, 1, 1]  // first round
+                    + [1, 2, 3, 1, 2, 1, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 3])
+}
+
+@Test func strokeKeepsItsClickCountUntilLifted() {
+    var t = tablet
+    _ = t.process(sample(0, .down, pressure: 0.5))
+    let drag = t.process(sample(0.01, .move, x: 1200, pressure: 0.5))
+    let up = t.process(sample(0.02, .up, x: 1200))
+    #expect(drag.map(\.clicks) == [1])
+    #expect(up.map(\.clicks) == [1])
+    #expect(t.process(sample(0.03, .hoverMove, x: 1200)).map(\.clicks) == [0])
+}

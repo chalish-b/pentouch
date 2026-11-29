@@ -1,4 +1,3 @@
-import AppKit
 import CoreGraphics
 import TabletCore
 
@@ -8,7 +7,6 @@ import TabletCore
 /// else sees an ordinary mouse. The side button is the right mouse button.
 public final class PenPoster {
     private let source = CGEventSource(stateID: .hidSystemState)
-    private var lastClick: (time: TimeInterval, location: Point, count: Int64)?
 
     public init() {}
 
@@ -18,31 +16,19 @@ public final class PenPoster {
         case .enterProximity, .leaveProximity:
             postProximity(entering: e.kind == .enterProximity, at: location, eraser: e.eraser)
             return
-        case .tipDown: post(.leftMouseDown, e, at: location, button: .left, clicks: click(at: e.location))
-        case .tipUp: post(.leftMouseUp, e, at: location, button: .left, clicks: lastClick?.count ?? 1)
+        case .tipDown: post(.leftMouseDown, e, at: location, button: .left, clicks: Int64(e.clicks))
+        case .tipUp: post(.leftMouseUp, e, at: location, button: .left, clicks: Int64(e.clicks))
         case .buttonDown: post(.rightMouseDown, e, at: location, button: .right, clicks: 1)
         case .buttonUp: post(.rightMouseUp, e, at: location, button: .right, clicks: 1)
         case .move:
             if e.tip {
-                post(.leftMouseDragged, e, at: location, button: .left, clicks: lastClick?.count ?? 1)
+                post(.leftMouseDragged, e, at: location, button: .left, clicks: Int64(e.clicks))
             } else if e.button {
                 post(.rightMouseDragged, e, at: location, button: .right, clicks: 1)
             } else {
                 post(.mouseMoved, e, at: location, button: .left, clicks: 0)
             }
         }
-    }
-
-    /// Counts quick taps in the same spot as double and triple clicks, like a mouse.
-    private func click(at location: Point) -> Int64 {
-        let now = ProcessInfo.processInfo.systemUptime
-        var count: Int64 = 1
-        if let last = lastClick, now - last.time < NSEvent.doubleClickInterval,
-           hypot(location.x - last.location.x, location.y - last.location.y) < 6 {
-            count = last.count + 1
-        }
-        lastClick = (now, location, count)
-        return count
     }
 
     // Matches what VirtualTablet sends, which Krita, Photoshop and Clip Studio accept.
