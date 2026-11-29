@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import GestureCore
+@testable import TabletCore
 
 /// Replays a real recording from the tablet (`getevent -lt`, touchscreen and pen only),
 /// made while performing these gestures in order, seconds from the first event:
@@ -12,7 +12,7 @@ import Testing
 /// - 44–62   drawing with the pen while resting the palm on the screen
 /// - 124–128 a stray one-finger tap and five quick two-finger swipes
 struct RecordedSessionTests {
-    let gestures: [TimedGesture]
+    let gestures: [(time: Double, gesture: Gesture)]
     let t0: Double
 
     init() throws {
@@ -22,10 +22,13 @@ struct RecordedSessionTests {
         for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") {
             if let event = parser.parse(line) { events.append(event) }
         }
-        var recognizer = GestureRecognizer(touchscreenDevice: parser.touchscreenDevice, penDevice: parser.penDevice)
+        var frames = GeteventFrames(touchscreenDevice: parser.touchscreenDevice, penDevice: parser.penDevice)
+        var recognizer = GestureRecognizer()
         #expect(parser.touchscreenDevice == "/dev/input/event5")
         #expect(parser.penDevice == "/dev/input/event7")
-        gestures = events.flatMap { recognizer.process($0) }
+        gestures = events.flatMap { event in
+            frames.process(event).map { recognizer.process($0).map { (event.time, $0) } } ?? []
+        }
         t0 = try #require(events.first).time
     }
 
@@ -99,26 +102,29 @@ struct RecordedSessionTests {
 private func taps(inRecording name: String, from start: Double = 0) throws -> [Int] {
     let url = try #require(Bundle.module.url(forResource: name, withExtension: "txt", subdirectory: "Fixtures"))
     var parser = GeteventParser()
-    var recognizer: GestureRecognizer?
+    var frames: GeteventFrames?
+    var recognizer = GestureRecognizer()
     var taps: [Int] = []
     for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") {
         guard let event = parser.parse(line), event.time >= start else { continue }
-        if recognizer == nil {
-            recognizer = GestureRecognizer(touchscreenDevice: parser.touchscreenDevice, penDevice: parser.penDevice)
+        if frames == nil {
+            frames = GeteventFrames(touchscreenDevice: parser.touchscreenDevice, penDevice: parser.penDevice)
         }
-        for timed in recognizer!.process(event) {
-            if case .tap(let n) = timed.gesture { taps.append(n) }
+        guard let input = frames!.process(event) else { continue }
+        for gesture in recognizer.process(input) {
+            if case .tap(let n) = gesture { taps.append(n) }
         }
     }
     return taps
 }
 
-// MARK: - Synthetic input
+// MARK: - Synthetic getevent input
 
 /// Builds touchscreen events frame by frame, the way the kernel reports them: the panel's
 /// `BTN_TOUCH` goes down with the first finger on an empty panel and up when the last one lifts.
 private struct Touches {
-    var recognizer = GestureRecognizer(touchscreenDevice: "touch", penDevice: "pen")
+    var frames = GeteventFrames(touchscreenDevice: "touch", penDevice: "pen")
+    var recognizer = GestureRecognizer()
     var time = 0.0
     var pending: [(UInt16, UInt16, Int32)] = []
     var gestures: [Gesture] = []
@@ -144,10 +150,12 @@ private struct Touches {
     mutating func frame(after ms: Double = 10) {
         time += ms / 1000
         for (type, code, value) in pending + [(EventType.syn, EventCode.synReport, 0)] {
-            let event = InputEvent(time: time, device: "touch", type: type, code: code, value: value)
-            gestures += recognizer.process(event).map(\.gesture)
+            gestures += send(InputEvent(time: time, device: "touch", type: type, code: code, value: value))
         }
         pending = []
+    }
+    mutating func send(_ event: InputEvent) -> [Gesture] {
+        frames.process(event).map { recognizer.process($0) } ?? []
     }
 }
 
@@ -302,10 +310,10 @@ private func settle(_ t: inout Touches) {
         t.frame()
     }
     // The pen hovers in and out while the fingers hold still, then the fingers move again.
-    let pen = t.recognizer.process(InputEvent(time: t.time + 0.01, device: "pen", type: EventType.key, code: EventCode.penInRange, value: 1))
-    #expect(pen.map(\.gesture) == [.zoomEnded])
-    t.gestures += pen.map(\.gesture)
-    _ = t.recognizer.process(InputEvent(time: t.time + 0.02, device: "pen", type: EventType.key, code: EventCode.penInRange, value: 0))
+    let pen = t.send(InputEvent(time: t.time + 0.01, device: "pen", type: EventType.key, code: EventCode.penInRange, value: 1))
+    #expect(pen == [.zoomEnded])
+    t.gestures += pen
+    _ = t.send(InputEvent(time: t.time + 0.02, device: "pen", type: EventType.key, code: EventCode.penInRange, value: 0))
     t.pending += [(EventType.abs, EventCode.mtSlot, 1), (EventType.abs, EventCode.mtPositionX, 900)]
     t.frame(after: 1000)
     #expect(t.gestures.filter { $0 == .zoomBegan }.count == 1)

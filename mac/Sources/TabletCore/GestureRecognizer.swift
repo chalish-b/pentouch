@@ -1,19 +1,15 @@
 import Foundation
 
-/// A recognised finger gesture. Distances are in touch-panel pixels, in the panel's native
-/// (portrait) axes; `screenDelta(_:_:rotation:)` turns them into on-screen directions.
+/// A recognised finger gesture. Distances are in the input's pixels: view pixels from the Android
+/// app, or touch-panel pixels in the panel's native (portrait) axes from `getevent`, which
+/// `screenDelta(_:_:rotation:)` turns into on-screen directions.
 public enum Gesture: Equatable, Sendable {
     case tap(fingers: Int)
     case panBegan, pan(dx: Double, dy: Double), panEnded
-    /// `scale` is the change in finger spread since the previous event (1.1 = fingers 10% further apart).
+    /// `scale` is the change in finger spread since the previous frame (1.1 = fingers 10% further apart).
     case zoomBegan, zoom(scale: Double), zoomEnded
-    /// Clockwise as seen on the panel, since the previous event.
+    /// Clockwise as seen on the tablet, since the previous frame.
     case rotateBegan, rotate(degrees: Double), rotateEnded
-}
-
-public struct TimedGesture: Equatable, Sendable {
-    public let time: Double
-    public let gesture: Gesture
 }
 
 public struct GestureConfig: Sendable {
@@ -44,112 +40,76 @@ public struct GestureConfig: Sendable {
     public init() {}
 }
 
-/// Turns raw touchscreen and pen events into gestures.
+/// Turns touch frames and pen activity into gestures.
 ///
 /// A touch session runs from the first finger down until every finger is up. Fingers only count
-/// while the pen is out of range and the panel reports no palm; once either happens, the rest of
-/// the session is ignored. That is what keeps the drawing hand's palm from triggering anything.
+/// while the pen is out of range and the tablet hasn't withdrawn the touch as a palm; once either
+/// happens, the rest of the session is ignored. That is what keeps the drawing hand's palm from
+/// triggering anything.
 public struct GestureRecognizer {
     public var config: GestureConfig
-    public var touchscreenDevice: String?
-    public var penDevice: String?
 
-    private var slot = 0
-    private var contacts: [Int: Contact] = [:]
-    private var palmDown = false
     private var penInRange = false
-    private var lastPenEvent = -Double.infinity
-    /// Whether we saw the panel go from nothing touching to touching. Until then, fingers may have
-    /// been down before we started listening, so we can't know how many there are: sessions only
-    /// count once we've watched the panel start from empty.
-    private var watchedFromEmpty = false
+    private var lastPenActivity = -Double.infinity
     private var session: Session?
 
-    public init(config: GestureConfig = GestureConfig(), touchscreenDevice: String? = nil, penDevice: String? = nil) {
+    public init(config: GestureConfig = GestureConfig()) {
         self.config = config
-        self.touchscreenDevice = touchscreenDevice
-        self.penDevice = penDevice
     }
 
-    public mutating func process(_ event: InputEvent) -> [TimedGesture] {
-        if event.device == penDevice {
-            lastPenEvent = event.time
-            if event.type == EventType.key && event.code == EventCode.penInRange {
-                penInRange = event.value != 0
-            }
-            // The pen showing up ends a finger gesture right away, even while the fingers hold
-            // still and the touchscreen has nothing new to report.
-            guard var s = session, !s.ignored else { return [] }
-            s.ignored = true
-            defer { session = s }
-            return s.endMotion().map { TimedGesture(time: event.time, gesture: $0) }
+    public mutating func process(_ input: TabletInput) -> [Gesture] {
+        switch input {
+        case .touch(let frame): process(frame)
+        case .pen(let time, let inRange): pen(at: time, inRange: inRange)
         }
-        guard event.device == touchscreenDevice else { return [] }
-
-        switch (event.type, event.code) {
-        case (EventType.abs, EventCode.mtSlot):
-            slot = Int(event.value)
-        case (EventType.abs, EventCode.mtTrackingID):
-            contacts[slot, default: Contact()].touching = event.value != -1
-        case (EventType.abs, EventCode.mtPositionX):
-            contacts[slot, default: Contact()].x = Double(event.value)
-        case (EventType.abs, EventCode.mtPositionY):
-            contacts[slot, default: Contact()].y = Double(event.value)
-        case (EventType.key, EventCode.samsungPalm):
-            palmDown = event.value != 0
-        case (EventType.key, EventCode.btnTouch):
-            if event.value != 0 {
-                watchedFromEmpty = true
-            } else {
-                // Nothing is touching the panel any more. Clearing everything here means a lost
-                // lift event can't leave a finger stuck forever.
-                for slot in contacts.keys { contacts[slot]!.touching = false }
-                palmDown = false
-                watchedFromEmpty = false
-            }
-        case (EventType.syn, EventCode.synReport):
-            return frame(at: event.time).map { TimedGesture(time: event.time, gesture: $0) }
-        default:
-            break
-        }
-        return []
     }
 
-    // MARK: - Frames
-
-    /// Ends any pan, zoom or rotation in progress, for when the input stream stops mid-gesture.
-    public mutating func finish() -> [Gesture] {
-        defer { session = nil }
-        return session?.endMotion() ?? []
+    public mutating func pen(at time: Double, inRange: Bool) -> [Gesture] {
+        lastPenActivity = time
+        penInRange = inRange
+        // The pen showing up ends a finger gesture right away, even while the fingers hold
+        // still and there's no new touch frame.
+        guard var s = session, !s.ignored else { return [] }
+        s.ignored = true
+        defer { session = s }
+        return s.endMotion()
     }
 
-    private mutating func frame(at time: Double) -> [Gesture] {
-        var landed = 0
-        for slot in contacts.keys where contacts[slot]!.beginFrame() { landed += 1 }
-        // Fingers count by whether they touch; a position is only needed to follow their movement.
-        let touching = contacts.values.count(where: \.touching)
-        let fingers = contacts.compactMapValues { $0.touching ? $0.position : nil }
+    public mutating func process(_ frame: TouchFrame) -> [Gesture] {
+        let time = frame.time
         if session == nil {
-            guard touching > 0 else { return [] }
+            guard !frame.fingers.isEmpty else { return [] }
             session = Session(start: time)
-            session!.ignored = !watchedFromEmpty
+            session!.ignored = !frame.watchedFromStart
         }
         var s = session!
         var out: [Gesture] = []
 
-        s.landed += landed
-        s.maxFingers = max(s.maxFingers, touching)
-        for contact in contacts.values { s.maxTravel = max(s.maxTravel, contact.travel) }
+        // Fingers that weren't down in the previous frame just landed.
+        let down = Set(frame.fingers.map(\.id))
+        s.landed += down.subtracting(s.down).count
+        s.down = down
+        s.starts = s.starts.filter { down.contains($0.key) }
+        s.maxFingers = max(s.maxFingers, frame.fingers.count)
+        // Fingers count by being down; a position is only needed to follow their movement.
+        var positioned: [Int: Point] = [:]
+        for finger in frame.fingers {
+            guard let position = finger.position else { continue }
+            positioned[finger.id] = position
+            let start = s.starts[finger.id] ?? position
+            s.starts[finger.id] = start
+            s.maxTravel = max(s.maxTravel, distance(position, start))
+        }
 
-        if !s.ignored && (palmDown || penInRange || time - lastPenEvent < config.penGracePeriod) {
+        if !s.ignored && (frame.canceled || penInRange || time - lastPenActivity < config.penGracePeriod) {
             s.ignored = true
             out += s.endMotion()
         }
         if !s.ignored {
-            out += twoFingerMotion(&s, touching == 2 ? fingers : [:], at: time)
+            out += twoFingerMotion(&s, frame.fingers.count == 2 ? positioned : [:], at: time)
         }
 
-        if touching == 0 {
+        if frame.fingers.isEmpty {
             out += s.endMotion()
             // Every finger that landed must have been down at the same time, so a staggered
             // three-finger tap (one lifts before the last lands) does nothing rather than undo.
@@ -164,6 +124,12 @@ public struct GestureRecognizer {
         return out
     }
 
+    /// Ends any pan, zoom or rotation in progress, for when the input stream stops mid-gesture.
+    public mutating func finish() -> [Gesture] {
+        defer { session = nil }
+        return session?.endMotion() ?? []
+    }
+
     /// Pan, zoom and rotate from exactly two fingers. Each starts once its own movement since the
     /// fingers landed passes its dead zone while it dominates their recent movement, and after that
     /// follows the fingers frame by frame.
@@ -176,7 +142,7 @@ public struct GestureRecognizer {
             return []
         }
         let now = Pair(fingers)
-        guard let start = s.pairStart, let previous = s.previous, previous.slots == now.slots else {
+        guard let start = s.pairStart, let previous = s.previous, previous.ids == now.ids else {
             s.pairStart = now
             s.previous = now
             s.recent = [(time, now)]
@@ -232,11 +198,6 @@ public func screenDelta(_ dx: Double, _ dy: Double, rotation: Int) -> (dx: Doubl
     }
 }
 
-struct Point {
-    var x: Double
-    var y: Double
-}
-
 private func distance(_ a: Point, _ b: Point) -> Double { hypot(a.x - b.x, a.y - b.y) }
 
 /// `a - b` in degrees, wrapped into -180..<180.
@@ -249,47 +210,17 @@ private func angleDifference(_ a: Double, _ b: Double) -> Double {
 
 // MARK: - State
 
-/// One multitouch slot. The slot outlives the finger in it: the kernel only sends values that
-/// changed, so a new finger landing exactly where the slot's last one lifted arrives without any
-/// position at all, and has to inherit the slot's last known position.
-private struct Contact {
-    var touching = false { didSet { if touching != oldValue { start = nil; seen = false } } }
-    var x: Double?
-    var y: Double?
-    /// Where the current finger was in the first frame it was seen.
-    private var start: Point?
-    private var seen = false
-
-    var position: Point? {
-        guard let x, let y else { return nil }
-        return Point(x: x, y: y)
-    }
-
-    /// Call once per frame. Returns true in the first frame of a newly landed finger.
-    mutating func beginFrame() -> Bool {
-        guard touching else { return false }
-        if start == nil { start = position }
-        defer { seen = true }
-        return !seen
-    }
-
-    var travel: Double {
-        guard touching, let position, let start else { return 0 }
-        return hypot(position.x - start.x, position.y - start.y)
-    }
-}
-
-/// Two fingers, identified by their touch slots.
+/// Two fingers, identified by their ids.
 private struct Pair {
-    let slots: [Int]
+    let ids: [Int]
     let centroid: Point
     let spread: Double
     /// Direction from the first finger to the second, in degrees (clockwise, since y points down).
     let angle: Double
 
     init(_ fingers: [Int: Point]) {
-        slots = fingers.keys.sorted()
-        let a = fingers[slots[0]]!, b = fingers[slots[1]]!
+        ids = fingers.keys.sorted()
+        let a = fingers[ids[0]]!, b = fingers[ids[1]]!
         centroid = Point(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
         spread = hypot(b.x - a.x, b.y - a.y)
         angle = atan2(b.y - a.y, b.x - a.x) * 180 / .pi
@@ -315,6 +246,9 @@ private struct Session {
     /// Most fingers down at once, and how many landed over the whole session.
     var maxFingers = 0
     var landed = 0
+    /// The fingers down in the latest frame, and where each was first seen.
+    var down: Set<Int> = []
+    var starts: [Int: Point] = [:]
     var maxTravel = 0.0
     /// Set once a palm or the pen shows up; nothing in this session counts after that.
     var ignored = false

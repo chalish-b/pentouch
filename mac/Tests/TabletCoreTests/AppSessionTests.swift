@@ -1,0 +1,253 @@
+import Foundation
+import Testing
+@testable import TabletCore
+
+/// Replays a recording from the Android app, made while doing, in order
+/// (seconds since boot):
+///
+/// - 35099–35135 hovering, strokes from light to hard, side-button presses while hovering and
+///   during a stroke
+/// - 35138–35142 two-finger tap ×3, three-finger tap ×3
+/// - 35143–35150 two-finger drags (the first ends in a spread, the second briefly has a third finger)
+/// - 35150–35152 pinches, 35152–35155 twists
+/// - 35156–35165 strokes with the palm resting on the screen
+struct AppSessionTests {
+    var gestures: [(time: Double, gesture: Gesture)] = []
+    var pen: [(time: Double, event: PenEvent)] = []
+    var tracker = PenTracker()
+
+    init() throws {
+        let url = try #require(Bundle.module.url(forResource: "app-session", withExtension: "txt", subdirectory: "Fixtures"))
+        var recognizer = GestureRecognizer()
+        for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") {
+            switch try #require(SessionLog.parse(line)) {
+            case .hello(let h):
+                tracker.mapping = AreaMapping(tabletWidth: h.width, tabletHeight: h.height,
+                                              display: Rect(x: 0, y: 0, width: 2560, height: 1440))
+            case .touch(let frame):
+                gestures += recognizer.process(frame).map { (frame.time, $0) }
+            case .pen(let sample):
+                gestures += recognizer.pen(at: sample.time, inRange: sample.inRange).map { (sample.time, $0) }
+                pen += tracker.process(sample).map { (sample.time, $0) }
+            }
+        }
+    }
+
+    func between(_ from: Double, _ to: Double) -> [Gesture] {
+        gestures.filter { $0.time >= from && $0.time < to }.map(\.gesture)
+    }
+
+    @Test func tapsAreRecognisedWithTheirFingerCount() {
+        let taps = gestures.compactMap { if case .tap(let n) = $0.gesture { n } else { nil } }
+        #expect(taps == [2, 2, 2, 3, 3, 3])
+    }
+
+    @Test func pinchesOnlyZoom() {
+        let g = between(35150, 35151.9)
+        #expect(g.filter { $0 == .zoomBegan }.count == 2)
+        #expect(!g.contains(.panBegan) && !g.contains(.rotateBegan))
+    }
+
+    @Test func twistsRotate() {
+        #expect(between(35153.4, 35155).first == .rotateBegan)
+        #expect(!between(35153.4, 35155).contains(.panBegan))
+    }
+
+    @Test func penAndPalmTriggerNoGestures() {
+        #expect(between(35099, 35138).isEmpty)
+        #expect(between(35155.5, 35171).isEmpty)
+    }
+
+    @Test func penStaysInProximityThroughEveryStroke() {
+        let kinds = pen.map(\.event.kind)
+        #expect(kinds.filter { $0 == .enterProximity }.count == 1)
+        #expect(!kinds.contains(.leaveProximity))
+        #expect(kinds.filter { $0 == .tipDown }.count == 7)
+        #expect(kinds.filter { $0 == .tipUp }.count == 7)
+    }
+
+    @Test func pressureOnlyWhileTouching() {
+        for (_, e) in pen {
+            if e.tip { #expect(e.pressure > 0) } else { #expect(e.pressure == 0) }
+        }
+        #expect(pen.map(\.event.pressure).max()! > 0.99)
+    }
+
+    @Test func sideButtonWorksHoveringAndDrawing() {
+        let presses = pen.filter { $0.event.kind == .buttonDown }
+        #expect(presses.count == 5)
+        #expect(presses.filter { $0.event.tip }.count == 2)
+        #expect(pen.filter { $0.event.kind == .buttonUp }.count == 5)
+    }
+
+    @Test func tiltLeansLeft() {
+        let drawing = pen.filter(\.event.tip).map(\.event)
+        #expect(drawing.map(\.tiltX).reduce(0, +) / Double(drawing.count) < -0.1)
+    }
+
+    @Test func confirmingTheLastHoverExitLeavesProximity() throws {
+        var tracker = self.tracker
+        let pending = try #require(tracker.pendingLeave)
+        #expect(tracker.leaveIfStillAway(pending).map(\.kind) == [.leaveProximity])
+        #expect(tracker.leaveIfStillAway(pending).isEmpty)
+    }
+}
+
+// MARK: - Touch frames
+
+/// Android gives a new finger the lowest free pointer id, so in a staggered three-finger tap the
+/// third finger reuses the first one's id. It still counts as a new finger landing.
+@Test func staggeredTapWithReusedIdDoesNothing() {
+    var r = GestureRecognizer()
+    var out: [Gesture] = []
+    func frame(_ t: Double, _ fingers: [Int: (Double, Double)], began: Bool = false) {
+        out += r.process(TouchFrame(time: t, fingers: fingers.map { Finger(id: $0.key, position: Point(x: $0.value.0, y: $0.value.1)) },
+                                    watchedFromStart: began))
+    }
+    frame(0.00, [0: (100, 100)], began: true)
+    frame(0.01, [0: (100, 100), 1: (300, 100)])
+    frame(0.05, [1: (300, 100)])
+    frame(0.06, [0: (500, 100), 1: (300, 100)])
+    frame(0.10, [:])
+    #expect(out.isEmpty)
+}
+
+@Test func sessionFirstSeenMidwayIsIgnored() {
+    var r = GestureRecognizer()
+    let fingers = [Finger(id: 0, position: Point(x: 100, y: 100)), Finger(id: 1, position: Point(x: 300, y: 100))]
+    var out = r.process(TouchFrame(time: 0, fingers: fingers, watchedFromStart: false))
+    out += r.process(TouchFrame(time: 0.08, fingers: []))
+    #expect(out.isEmpty)
+    out += r.process(TouchFrame(time: 1, fingers: fingers, watchedFromStart: true))
+    out += r.process(TouchFrame(time: 1.08, fingers: []))
+    #expect(out == [.tap(fingers: 2)])
+}
+
+@Test func canceledTouchIsNotATap() {
+    var r = GestureRecognizer()
+    let fingers = [Finger(id: 0, position: Point(x: 100, y: 100)), Finger(id: 1, position: Point(x: 300, y: 100))]
+    var out = r.process(TouchFrame(time: 0, fingers: fingers))
+    out += r.process(TouchFrame(time: 0.08, fingers: [], canceled: true))
+    #expect(out.isEmpty)
+}
+
+// MARK: - Pen
+
+private func sample(_ t: Double, _ action: PenAction, x: Double = 1152, y: Double = 720, pressure: Double = 0,
+                    button: Bool = false, eraser: Bool = false) -> PenSample {
+    PenSample(time: t, action: action, position: Point(x: x, y: y), pressure: pressure, tilt: 0.3, orientation: 2,
+              sideButton: button, eraser: eraser)
+}
+
+private var tablet: PenTracker {
+    PenTracker(mapping: AreaMapping(tabletWidth: 2304, tabletHeight: 1440, display: Rect(x: 0, y: 0, width: 2560, height: 1440)))
+}
+
+@Test func penWithoutMappingDoesNothing() {
+    var t = PenTracker()
+    #expect(t.process(sample(0, .hoverEnter)).isEmpty)
+}
+
+@Test func penDownWithoutHoverEntersProximityFirst() {
+    var t = tablet
+    #expect(t.process(sample(0, .down, pressure: 0.5)).map(\.kind) == [.enterProximity, .tipDown])
+}
+
+@Test func cancelLiftsAndLeaves() {
+    var t = tablet
+    _ = t.process(sample(0, .down, pressure: 0.5, button: true))
+    #expect(t.process(sample(0.01, .cancel)).map(\.kind) == [.buttonUp, .tipUp, .leaveProximity])
+}
+
+@Test func finishReleasesEverything() {
+    var t = tablet
+    _ = t.process(sample(0, .down, pressure: 0.5))
+    _ = t.process(sample(0.01, .move, pressure: 0.6, button: true))
+    let out = t.finish()
+    #expect(out.map(\.kind) == [.tipUp, .buttonUp, .leaveProximity])
+    #expect(out.allSatisfy { $0.pressure == 0 })
+    #expect(t.finish().isEmpty)
+}
+
+@Test func lateConfirmationOfAnEarlierExitDoesNothing() throws {
+    var t = tablet
+    _ = t.process(sample(0, .hoverEnter))
+    _ = t.process(sample(0.1, .hoverExit))
+    let first = try #require(t.pendingLeave)
+    _ = t.process(sample(0.1, .down, pressure: 0.3))
+    _ = t.process(sample(0.2, .up))
+    _ = t.process(sample(0.3, .hoverExit))
+    #expect(t.leaveIfStillAway(first).isEmpty)
+    #expect(t.leaveIfStillAway(try #require(t.pendingLeave)).map(\.kind) == [.leaveProximity])
+}
+
+@Test func flippingToTheEraserReentersAsANewTool() {
+    var t = tablet
+    _ = t.process(sample(0, .hoverEnter))
+    let out = t.process(sample(0.1, .hoverMove, eraser: true))
+    #expect(out.map(\.kind) == [.leaveProximity, .enterProximity, .move])
+    #expect(out.last?.eraser == true)
+}
+
+// MARK: - Mapping
+
+@Test func wideDisplayUsesAFullWidthBand() {
+    let m = AreaMapping(tabletWidth: 2304, tabletHeight: 1440, display: Rect(x: 100, y: 0, width: 2560, height: 1440))
+    #expect(m.area == Rect(x: 0, y: 72, width: 2304, height: 1296))
+    #expect(m.screen(Point(x: 1152, y: 720)) == Point(x: 100 + 1280, y: 720))
+    // Outside the band sticks to the display's edge, just inside it.
+    let corner = m.screen(Point(x: 2400, y: -50))
+    #expect(corner.y == 0 && corner.x < 2660 && corner.x > 2659)
+}
+
+@Test func tallDisplayUsesAFullHeightBand() {
+    let m = AreaMapping(tabletWidth: 2304, tabletHeight: 1440, display: Rect(x: 0, y: 0, width: 1440, height: 1440))
+    #expect(m.area == Rect(x: 432, y: 0, width: 1440, height: 1440))
+    #expect(m.scale == 1)
+}
+
+// MARK: - Wire
+
+@Test func decodesMessagesSplitAcrossReads() throws {
+    var bytes: [UInt8] = []
+    func message(_ type: UInt8, _ payload: [UInt8]) {
+        bytes += [type, UInt8(payload.count >> 8), UInt8(payload.count & 0xff)] + payload
+    }
+    func f32(_ v: Float) -> [UInt8] { withUnsafeBytes(of: v.bitPattern.bigEndian, Array.init) }
+    func i64(_ v: Int64) -> [UInt8] { withUnsafeBytes(of: v.bigEndian, Array.init) }
+    message(1, [0, 1, 0x09, 0x00, 0x05, 0xa0] + f32(249) + f32(249))
+    message(99, [1, 2, 3])  // unknown: skipped
+    message(2, i64(1_500_000_000) + [3, 2] + [4] + f32(10) + f32(20) + [7] + f32(30) + f32(40))
+    message(3, i64(2_000_000_000) + [3] + f32(1) + f32(2) + f32(0.5) + f32(0.3) + f32(-1) + [1, 2] + [0xee])  // extra byte: ignored
+
+    var decoder = WireDecoder()
+    var messages: [TabletMessage] = []
+    for chunk in stride(from: 0, to: bytes.count, by: 5) {
+        decoder.append(Data(bytes[chunk..<min(chunk + 5, bytes.count)]))
+        while let m = try decoder.next() { messages.append(m) }
+    }
+    #expect(messages == [
+        .hello(TabletHello(version: 1, width: 2304, height: 1440, xdpi: 249, ydpi: 249)),
+        .touch(TouchFrame(time: 1.5, fingers: [Finger(id: 4, position: Point(x: 10, y: 20)), Finger(id: 7, position: Point(x: 30, y: 40))],
+                          watchedFromStart: true, canceled: true)),
+        .pen(PenSample(time: 2, action: .down, position: Point(x: 1, y: 2), pressure: 0.5, tilt: Double(Float(0.3)),
+                       orientation: -1, sideButton: true, eraser: true)),
+    ])
+}
+
+@Test func areaMessageLayout() {
+    let data = Wire.area(Rect(x: 0, y: 72, width: 2304, height: 1296))
+    #expect(Array(data.prefix(3)) == [16, 0, 16])
+    #expect(data.count == 19)
+}
+
+@Test func sessionLogRoundTrips() {
+    let lines = [
+        "hello v1 2304x1440 dpi 249/249",
+        "pen 35099.3511 a=1 1377.0,557.8 p=0.000 tilt=0.37 ori=2.23 b=1 tool=1",
+        "touch 35138.3500 flags=1 0:1210,733 1:1502,690",
+    ]
+    for line in lines {
+        #expect(SessionLog.parse(line).map(SessionLog.line) == line)
+    }
+}

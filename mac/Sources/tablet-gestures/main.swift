@@ -1,6 +1,7 @@
 import ApplicationServices
 import Foundation
-import GestureCore
+import MacInput
+import TabletCore
 
 struct Settings {
     var dryRun = false
@@ -99,14 +100,16 @@ setvbuf(stdout, nil, _IOLBF, 0)
 if let path = settings.replay {
     guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { Settings.fail("can't read \(path)") }
     var parser = GeteventParser()
-    var recognizer: GestureRecognizer?
+    var frames: GeteventFrames?
+    var recognizer = GestureRecognizer()
     var log = GestureLog()
     for line in text.split(whereSeparator: \.isNewline) {
         guard let event = parser.parse(line) else { continue }
-        if recognizer == nil {
-            recognizer = GestureRecognizer(touchscreenDevice: parser.touchscreenDevice, penDevice: parser.penDevice)
+        if frames == nil {
+            frames = GeteventFrames(touchscreenDevice: parser.touchscreenDevice, penDevice: parser.penDevice)
         }
-        recognizer!.process(event).forEach { log.log($0.gesture) }
+        guard let input = frames!.process(event) else { continue }
+        recognizer.process(input).forEach { log.log($0) }
     }
     exit(0)
 }
@@ -119,11 +122,19 @@ if !settings.dryRun && !AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionProm
 }
 
 let rotation = RotationWatcher()
-let poster = settings.dryRun ? nil : EventPoster(settings: settings)
+let poster: GesturePoster? = settings.dryRun ? nil : {
+    let poster = GesturePoster()
+    poster.zoomScale = settings.zoomScale
+    poster.rotateScale = settings.rotateScale
+    return poster
+}()
 var log = GestureLog()
 
 @MainActor func handle(_ gesture: Gesture) {
-    poster?.post(gesture, rotation: rotation.current)
+    poster?.post(gesture) { dx, dy in
+        let d = screenDelta(dx, dy, rotation: rotation.current)
+        return (d.dx * settings.panScale, d.dy * settings.panScale)
+    }
     if settings.dryRun || settings.verbose { log.log(gesture) }
 }
 
@@ -142,19 +153,20 @@ let quitSignals = [SIGINT, SIGTERM].map { number in
 print("Waiting for the tablet…")
 while true {
     var parser = GeteventParser()
+    var frames = GeteventFrames()
     var recognizer = GestureRecognizer()
     do {
         for try await line in TabletConnection.lines() {
             let event = parser.parse(line)
             // getevent lists its devices before any events; pick up the touchscreen and pen from that.
-            if recognizer.touchscreenDevice == nil, let device = parser.touchscreenDevice {
-                recognizer.touchscreenDevice = device
+            if frames.touchscreenDevice == nil, let device = parser.touchscreenDevice {
+                frames.touchscreenDevice = device
                 print("Connected, listening for gestures.")
                 if poster != nil { rotation.start() }
             }
-            if recognizer.penDevice == nil { recognizer.penDevice = parser.penDevice }
-            guard let event else { continue }
-            recognizer.process(event).forEach { handle($0.gesture) }
+            if frames.penDevice == nil { frames.penDevice = parser.penDevice }
+            guard let event, let input = frames.process(event) else { continue }
+            recognizer.process(input).forEach(handle)
         }
     } catch {
         print("Lost the tablet connection: \(error.localizedDescription)")

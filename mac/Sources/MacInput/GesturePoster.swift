@@ -1,19 +1,20 @@
 import CoreGraphics
-import GestureCore
+import TabletCore
 
 /// Turns gestures into macOS input: shortcuts for taps, and the same scroll, magnify and rotate
 /// events a Magic Trackpad sends, so any app with trackpad support pans, zooms and rotates.
 /// Pan, zoom and rotate go to whatever is under the cursor, which is wherever the pen last hovered;
 /// the undo and redo shortcuts go to the frontmost app.
-final class EventPoster {
-    private let settings: Settings
+public final class GesturePoster {
+    /// Multipliers on the fingers' own zoom and rotation; negative flips the direction.
+    public var zoomScale = 1.0
+    public var rotateScale = 1.0
     private var scrollRemainder = (x: 0.0, y: 0.0)
 
-    init(settings: Settings) {
-        self.settings = settings
-    }
+    public init() {}
 
-    func post(_ gesture: Gesture, rotation: Int) {
+    /// `screen` turns a pan in the gesture's pixels into screen points.
+    public func post(_ gesture: Gesture, screen: (_ dx: Double, _ dy: Double) -> (x: Double, y: Double)) {
         switch gesture {
         case .tap(2): shortcut(key: keyZ, modifiers: [keyCommand])              // undo
         case .tap(3): shortcut(key: keyZ, modifiers: [keyCommand, keyShift])    // redo
@@ -22,16 +23,16 @@ final class EventPoster {
         case .panBegan, .panEnded:
             scrollRemainder = (0, 0)
         case .pan(let dx, let dy):
-            let (sx, sy) = screenDelta(dx, dy, rotation: rotation)
-            scroll(x: sx * settings.panScale, y: sy * settings.panScale)
+            let delta = screen(dx, dy)
+            scroll(x: delta.x, y: delta.y)
 
         case .zoomBegan: trackpadGesture(hidZoom, phase: phaseBegan)
-        case .zoom(let scale): trackpadGesture(hidZoom, phase: phaseChanged, zoom: (scale - 1) * settings.zoomScale)
+        case .zoom(let scale): trackpadGesture(hidZoom, phase: phaseChanged, zoom: (scale - 1) * zoomScale)
         case .zoomEnded: trackpadGesture(hidZoom, phase: phaseEnded)
 
-        // The panel measures clockwise, trackpad rotation is counter-clockwise.
+        // The tablet measures clockwise, trackpad rotation is counter-clockwise.
         case .rotateBegan: trackpadGesture(hidRotate, phase: phaseBegan)
-        case .rotate(let degrees): trackpadGesture(hidRotate, phase: phaseChanged, rotate: -degrees * settings.rotateScale)
+        case .rotate(let degrees): trackpadGesture(hidRotate, phase: phaseChanged, rotate: -degrees * rotateScale)
         case .rotateEnded: trackpadGesture(hidRotate, phase: phaseEnded)
         }
     }
