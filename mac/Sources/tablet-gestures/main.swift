@@ -123,6 +123,9 @@ if !settings.dryRun && !AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionProm
 }
 
 let rotation = RotationWatcher()
+let actions = ActionPoster()
+/// This tool has no settings: taps are always undo and redo.
+let taps: [Int: PadAction] = [2: .shortcut(.undo), 3: .shortcut(.redo)]
 let poster: GesturePoster? = settings.dryRun ? nil : {
     let poster = GesturePoster()
     poster.zoomScale = settings.zoomScale
@@ -132,6 +135,7 @@ let poster: GesturePoster? = settings.dryRun ? nil : {
 var log = GestureLog()
 
 @MainActor func handle(_ gesture: Gesture) {
+    if poster != nil, case .tap(let fingers) = gesture, let action = taps[fingers] { actions.post(action) }
     poster?.post(gesture) { dx, dy in
         let d = screenDelta(dx, dy, rotation: rotation.current)
         return (d.dx * settings.panScale, d.dy * settings.panScale)

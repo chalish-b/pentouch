@@ -5,8 +5,64 @@ import Foundation
 ///
 ///     hello v1 2304x1440 dpi 249/249
 ///     pen 35099.3511 a=1 1377.0,557.8 p=0.000 tilt=0.37 ori=2.23 b=0 tool=1
-///     touch 35138.3500 flags=1 0:1210,733 1:1502,690
+///     touch 35138.3500 flags=1 0:1210.0,733.0 1:1502.0,690.0
+///
+/// Besides what the tablet sends, a recording from the app holds what the Mac side changed, so
+/// replaying it through `TabletSession` sees the same buttons and area. Each line is one
+/// `TabletSession.Event`:
+///
+///     display 0,0 2560x1440
+///     settings {"taps":{"2":{"keyCode":6,…}},…}
+///     connected
+///     claimed on
+///     adjusting on
 public enum SessionLog {
+    public static func line(_ event: TabletSession.Event) -> String {
+        switch event {
+        case .tablet(let message):
+            return line(message)
+        case .display(let r):
+            return String(format: "display %.0f,%.0f %.0fx%.0f", r.minX, r.minY, r.width, r.height)
+        case .settings(let settings):
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            let json = (try? encoder.encode(settings)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            return "settings " + json
+        case .adjusting(let on):
+            return "adjusting " + (on ? "on" : "off")
+        case .connected(let on):
+            return on ? "connected" : "disconnected"
+        case .claimed(let on):
+            return "claimed " + (on ? "on" : "off")
+        }
+    }
+
+    public static func event<S: StringProtocol>(_ line: S) -> TabletSession.Event? {
+        let line = String(line)
+        if let message = parse(line) { return .tablet(message) }
+        switch line.trimmingCharacters(in: .whitespaces) {
+        case "connected": return .connected(true)
+        case "disconnected": return .connected(false)
+        default: break
+        }
+        let fields = line.split(separator: " ", maxSplits: 1)
+        guard fields.count == 2 else { return nil }
+        switch fields[0] {
+        case "display":
+            let numbers = fields[1].split(whereSeparator: { ",x ".contains($0) }).compactMap { Double($0) }
+            guard numbers.count == 4 else { return nil }
+            return .display(Rect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]))
+        case "settings":
+            return (try? JSONDecoder().decode(PadSettings.self, from: Data(fields[1].utf8))).map(TabletSession.Event.settings)
+        case "adjusting":
+            return .adjusting(fields[1] == "on")
+        case "claimed":
+            return .claimed(fields[1] == "on")
+        default:
+            return nil
+        }
+    }
+
     public static func line(_ message: TabletMessage) -> String {
         switch message {
         case .hello(let h):
@@ -15,7 +71,7 @@ public enum SessionLog {
             let flags = (f.watchedFromStart ? 1 : 0) | (f.canceled ? 2 : 0)
             let fingers = f.fingers.map { finger in
                 let p = finger.position ?? Point(x: .nan, y: .nan)
-                return String(format: "%d:%.0f,%.0f", finger.id, p.x, p.y)
+                return String(format: "%d:%.1f,%.1f", finger.id, p.x, p.y)
             }
             return (["touch", String(format: "%.4f", f.time), "flags=\(flags)"] + fingers).joined(separator: " ")
         case .pen(let s):

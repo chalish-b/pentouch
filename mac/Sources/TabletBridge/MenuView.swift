@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MenuView: View {
     @Bindable var bridge: Bridge
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -55,9 +56,27 @@ struct MenuView: View {
                 }
             }
 
+            if case .connected = bridge.status {
+                Divider()
+                if bridge.adjustingArea {
+                    Text("Drag the area on the tablet with one finger, pinch to resize it.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Done Adjusting") { bridge.finishAdjustingArea() }
+                } else {
+                    Button("Adjust Drawing Area…") { bridge.adjustArea() }
+                }
+            }
+
             Divider()
 
             HStack {
+                Button("Settings…") {
+                    openWindow(id: SettingsView.windowID)
+                    NSApp.activate()
+                }
+                .keyboardShortcut(",")
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
                     .keyboardShortcut("q")

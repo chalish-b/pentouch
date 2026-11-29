@@ -17,26 +17,19 @@ public struct Rect: Equatable, Sendable {
     public var maxY: Double { y + height }
 }
 
-/// Maps the tablet onto a display, like a drawing tablet's active area: the largest part of the
-/// tablet with the display's shape, centred, so strokes keep their proportions.
+/// Maps the tablet onto a display, like a drawing tablet's active area. The area has the display's
+/// shape, so strokes keep their proportions.
 public struct AreaMapping: Equatable, Sendable {
     /// The mapped part of the tablet, in tablet pixels.
     public let area: Rect
     /// The display, in global screen points (top-left origin, as CoreGraphics events use).
     public let display: Rect
 
-    /// Nil for an empty tablet or display, which has nothing to map.
-    public init?(tabletWidth: Double, tabletHeight: Double, display: Rect) {
-        guard tabletWidth > 0, tabletHeight > 0, display.width > 0, display.height > 0 else { return nil }
+    /// Nil for an empty area or display, which has nothing to map.
+    public init?(area: Rect, display: Rect) {
+        guard area.width > 0, area.height > 0, display.width > 0, display.height > 0 else { return nil }
+        self.area = area
         self.display = display
-        let displayAspect = display.width / display.height
-        if tabletWidth / tabletHeight > displayAspect {
-            let width = tabletHeight * displayAspect
-            area = Rect(x: (tabletWidth - width) / 2, y: 0, width: width, height: tabletHeight)
-        } else {
-            let height = tabletWidth / displayAspect
-            area = Rect(x: 0, y: (tabletHeight - height) / 2, width: tabletWidth, height: height)
-        }
     }
 
     /// Screen points per tablet pixel.

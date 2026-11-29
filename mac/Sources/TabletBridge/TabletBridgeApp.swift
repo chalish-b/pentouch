@@ -11,6 +11,12 @@ struct TabletBridgeApp: App {
             Image(systemName: icon)
         }
         .menuBarExtraStyle(.window)
+
+        Window("Tablet Bridge Settings", id: SettingsView.windowID) {
+            SettingsView(bridge: delegate.bridge)
+        }
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
     }
 
     private var icon: String {

@@ -1,0 +1,147 @@
+import AppKit
+import SwiftUI
+import TabletCore
+
+/// What the taps, the pen's side button and the tablet's buttons do. Changes apply straight away.
+struct SettingsView: View {
+    static let windowID = "settings"
+    @Bindable var bridge: Bridge
+    /// The shortcut field listening for a shortcut, if any: one at a time.
+    @State private var recording: String?
+
+    private static let fingerNames = [2: "Two fingers", 3: "Three fingers", 4: "Four fingers"]
+
+    var body: some View {
+        Form {
+            Section("Finger taps") {
+                ForEach(Array(GestureConfig.tapFingers), id: \.self) { n in
+                    LabeledContent(Self.fingerNames[n] ?? "\(n) fingers") { field("tap\(n)", $bridge.settings.taps[n]) }
+                }
+            }
+
+            Section("Pen") {
+                LabeledContent("Side button") { field("pen", $bridge.settings.penButton) }
+            }
+
+            Section("Tablet buttons") {
+                ForEach($bridge.settings.buttons) { $button in
+                    buttonRow($button)
+                }
+                Button("Add Button") { bridge.settings.buttons.append(PadButton()) }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 480)
+        .frame(minHeight: 360, idealHeight: 620)
+    }
+
+    private func buttonRow(_ button: Binding<PadButton>) -> some View {
+        let id = button.wrappedValue.id
+        let buttons = bridge.settings.buttons
+        let index = buttons.firstIndex { $0.id == id } ?? 0
+        return HStack {
+            TextField("Label", text: button.label, prompt: Text(button.wrappedValue.action?.description ?? "Label"))
+                .labelsHidden()
+            field(id.uuidString, button.action)
+            Button { move(id, by: -1) } label: { Image(systemName: "chevron.up") }
+                .disabled(index == 0)
+                .help("Move towards the corner")
+            Button { move(id, by: 1) } label: { Image(systemName: "chevron.down") }
+                .disabled(index == buttons.count - 1)
+                .help("Move away from the corner")
+            Button { bridge.settings.buttons.removeAll { $0.id == id } } label: { Image(systemName: "trash") }
+                .help("Remove")
+        }
+        .buttonStyle(.borderless)
+    }
+
+    private func field(_ id: String, _ action: Binding<PadAction?>) -> ActionField {
+        ActionField(action: action, recording: Binding(
+            get: { recording == id },
+            set: { recording = $0 ? id : (recording == id ? nil : recording) }))
+    }
+
+    private func move(_ id: UUID, by offset: Int) {
+        var buttons = bridge.settings.buttons
+        guard let from = buttons.firstIndex(where: { $0.id == id }), buttons.indices.contains(from + offset) else { return }
+        buttons.swapAt(from, from + offset)
+        bridge.settings.buttons = buttons
+    }
+}
+
+/// Click it, then type a shortcut to record it; a click anywhere stops recording without changing
+/// it, so any key can be recorded, Escape included. Its menu has the mouse clicks, and None.
+struct ActionField: View {
+    @Binding var action: PadAction?
+    @Binding var recording: Bool
+    @State private var monitors: [Any] = []
+
+    var body: some View {
+        HStack(spacing: 4) {
+            // A click on it while recording stops at the mouse-down and starts again here, so it
+            // keeps recording.
+            Button(action: { recording = true }) {
+                Text(recording ? "Type a shortcut" : action?.description ?? "None")
+                    .foregroundStyle(action == nil && !recording ? .secondary : .primary)
+                    .frame(minWidth: 100)
+            }
+            .buttonStyle(.bordered)
+            Menu {
+                Button("Right Click") { action = .click(.right) }
+                Button("Middle Click") { action = .click(.middle) }
+                Divider()
+                Button("None") { action = nil }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Mouse clicks, or none")
+        }
+        // Listens only while this field is the one recording.
+        .onChange(of: recording, initial: true) { listen(recording) }
+        .onDisappear { recording = false; listen(false) }
+    }
+
+    private func listen(_ on: Bool) {
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
+        guard on else { return }
+        // Clicking elsewhere, say into a label, means typing there, not recording.
+        let click = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+            MainActor.assumeIsolated { recording = false }
+            return event
+        }
+        let key = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard !event.isARepeat else { return nil }
+            let flags = event.modifierFlags, keyCode = event.keyCode, key = Self.name(of: event)
+            MainActor.assumeIsolated {
+                var modifiers: Shortcut.Modifiers = []
+                if flags.contains(.control) { modifiers.insert(.control) }
+                if flags.contains(.option) { modifiers.insert(.option) }
+                if flags.contains(.shift) { modifiers.insert(.shift) }
+                if flags.contains(.command) { modifiers.insert(.command) }
+                action = .shortcut(Shortcut(keyCode: keyCode, modifiers: modifiers, key: key))
+                recording = false
+            }
+            // Recorded, not typed.
+            return nil
+        }
+        monitors = [click, key].compactMap(\.self)
+    }
+
+    /// The key as the current keyboard layout types it, or its name for keys that type nothing visible.
+    nonisolated private static func name(of event: NSEvent) -> String {
+        if let name = keyNames[event.keyCode] { return name }
+        let typed = (event.characters(byApplyingModifiers: []) ?? "").uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        return typed.isEmpty ? "Key \(event.keyCode)" : typed
+    }
+
+    nonisolated private static let keyNames: [UInt16: String] = [
+        0x31: "Space", 0x24: "Return", 0x4C: "Enter", 0x30: "Tab", 0x33: "Delete", 0x75: "Fwd Delete", 0x35: "Esc",
+        0x7B: "←", 0x7C: "→", 0x7D: "↓", 0x7E: "↑", 0x73: "Home", 0x77: "End", 0x74: "Page Up", 0x79: "Page Down",
+        0x7A: "F1", 0x78: "F2", 0x63: "F3", 0x76: "F4", 0x60: "F5", 0x61: "F6", 0x62: "F7", 0x64: "F8",
+        0x65: "F9", 0x6D: "F10", 0x67: "F11", 0x6F: "F12",
+    ]
+}

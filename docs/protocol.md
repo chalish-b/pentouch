@@ -56,13 +56,17 @@ One pen sample. Batched history is sent as separate samples, oldest first.
 
 ## Mac → tablet
 
-### `area` (16)
+### `layout` (17)
 
-The part of the view that maps onto the Mac display, drawn as an outline on the tablet. Zero width or height clears it.
+What the tablet shows: the outline of the part of the view that maps onto the Mac display, and the buttons along its top edge. Sent whenever any of it changes, including a button being pressed or let go. The Mac decides everything here; the tablet only draws it, and keeps reporting every touch, buttons included. Until the first one arrives, the tablet shows nothing.
 
 | Field | Type | |
 |---|---|---|
-| left, top, right, bottom | f32 | View pixels |
+| flags | u8 | bit 0 `adjusting`: the area is being moved and resized, so it's drawn lit up, as something to drag |
+| area | 4 × f32 | left, top, right, bottom, in view pixels. Zero width or height shows no outline. |
+| count | u8 | Number of buttons |
+| buttons | count × (frame: 4 × f32, flags: u8, length: u8, title: `length` bytes of UTF-8) | `frame` is left, top, right, bottom in view pixels. Flags bit 0: pressed. Bit 1: inactive, drawn dimmed (the user's buttons while the area is adjusted). |
+| caption | length: u8, then `length` bytes of UTF-8 | Shown in the middle of the area, e.g. how to adjust it. Empty shows nothing. |
 
 # Gesture clients
 
@@ -72,7 +76,7 @@ Tablet Bridge listens on the Unix socket `~/Library/Application Support/Tablet B
 
 ## Client → Tablet Bridge
 
-`{"t": "claim", "on": true}` claims the gestures, `{"t": "claim", "on": false}` gives them back. A client claims while it wants them, typically while its app is active and the cursor is over its canvas, so gestures elsewhere stay trackpad gestures. When several clients claim, the latest to do so gets them. The choice is made once per touch session, when the first finger lands, and a closed connection drops its claim.
+`{"t": "claim", "on": true}` claims the gestures, `{"t": "claim", "on": false}` gives them back. A client claims while it wants them, typically while its app is active, so gestures in other apps stay trackpad gestures. Claim on events such as the app gaining or losing focus rather than by polling: polling on an app's UI thread competes with its input. When several clients claim, the latest to do so gets them. The choice is made once per touch session, when the first finger lands, and a closed connection drops its claim.
 
 ## Tablet Bridge → client
 
@@ -80,4 +84,4 @@ Tablet Bridge listens on the Unix socket `~/Library/Application Support/Tablet B
 - `{"t": "move", "fx": …, "fy": …, "tx": …, "ty": …, "s": …, "r": …}`: the point between the fingers moved from `f` to `t`, the fingers spread by factor `s`, and twisted `r` degrees clockwise. Applied as a touchscreen would, what was under `f` ends up under `t`. If the client falls behind, Tablet Bridge merges the moves it couldn't send yet into one.
 - `{"t": "end"}`: the fingers lifted, or the pen came into range.
 
-Two- and three-finger taps (undo and redo) are sent as shortcuts as usual, claimed or not.
+Finger taps (undo and redo, unless set otherwise) do what they're bound to as usual, claimed or not.

@@ -1,7 +1,6 @@
 package com.chalish.tabletbridge
 
 import android.app.Activity
-import android.graphics.RectF
 import android.os.Bundle
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -18,10 +17,9 @@ class MainActivity : Activity(), Link.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The screen keeps the brightness the tablet is set to.
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            // You look at the monitor, not the tablet: keep the outline visible and the rest dark.
-            screenBrightness = 0.15f
         }
         pad = PadView(this)
         setContentView(pad)
@@ -38,9 +36,9 @@ class MainActivity : Activity(), Link.Listener {
         super.onDestroy()
     }
 
-    override fun onState(connected: Boolean, area: RectF?) {
+    override fun onState(connected: Boolean, layout: Layout?) {
         pad.connected = connected
-        pad.area = area
+        pad.layout = layout
         if (connected) {
             wasConnected = true
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

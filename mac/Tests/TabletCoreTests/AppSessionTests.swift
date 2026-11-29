@@ -11,25 +11,29 @@ import Testing
 /// - 35143–35150 two-finger drags (the first ends in a spread, the second briefly has a third finger)
 /// - 35150–35152 pinches, 35152–35155 twists
 /// - 35156–35165 strokes with the palm resting on the screen
+///
+/// It predates Mac-side lines in recordings, so it replays through `TabletSession` as connected
+/// to a 2560×1440 display with the default settings.
 struct AppSessionTests {
     var gestures: [(time: Double, gesture: Gesture)] = []
+    var actions: [(time: Double, action: PadAction)] = []
     var pen: [(time: Double, event: PenEvent)] = []
-    var tracker = PenTracker()
+    var session = TabletSession(display: Rect(x: 0, y: 0, width: 2560, height: 1440))
 
     init() throws {
         let url = try #require(Bundle.module.url(forResource: "app-session", withExtension: "txt", subdirectory: "Fixtures"))
-        var recognizer = GestureRecognizer()
+        _ = session.handle(.connected(true))
         for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") {
-            switch try #require(SessionLog.parse(line)) {
-            case .hello(let h):
-                tracker.mapping = AreaMapping(tabletWidth: h.width, tabletHeight: h.height,
-                                              display: Rect(x: 0, y: 0, width: 2560, height: 1440))
-            case .touch(let frame):
-                gestures += recognizer.process(frame).map { (frame.time, $0) }
-            case .pen(let sample):
-                gestures += recognizer.pen(inRange: sample.inRange).map { (sample.time, $0) }
-                pen += tracker.process(sample).map { (sample.time, $0) }
+            let event = try #require(SessionLog.event(line))
+            let time = switch event {
+            case .tablet(.touch(let frame)): frame.time
+            case .tablet(.pen(let sample)): sample.time
+            default: 0.0
             }
+            let out = session.handle(event)
+            gestures += out.gestures.map { (time, $0) }
+            actions += out.actions.map { (time, $0) }
+            pen += out.pen.map { (time, $0) }
         }
     }
 
@@ -37,9 +41,8 @@ struct AppSessionTests {
         gestures.filter { $0.time >= from && $0.time < to }.map(\.gesture)
     }
 
-    @Test func tapsAreRecognisedWithTheirFingerCount() {
-        let taps = gestures.compactMap { if case .tap(let n) = $0.gesture { n } else { nil } }
-        #expect(taps == [2, 2, 2, 3, 3, 3])
+    @Test func tapsUndoAndRedo() {
+        #expect(actions.map(\.action) == [.undo, .undo, .undo, .redo, .redo, .redo].map(PadAction.shortcut))
     }
 
     @Test func pinchesOnlyZoom() {
@@ -56,6 +59,7 @@ struct AppSessionTests {
     @Test func penAndPalmTriggerNoGestures() {
         #expect(between(35099, 35138).isEmpty)
         #expect(between(35155.5, 35171).isEmpty)
+        #expect(!actions.contains { $0.time < 35138 || $0.time >= 35155.5 })
     }
 
     @Test func penStaysInProximityThroughEveryStroke() {
@@ -86,10 +90,10 @@ struct AppSessionTests {
     }
 
     @Test func confirmingTheLastHoverExitLeavesProximity() throws {
-        var tracker = self.tracker
-        let pending = try #require(tracker.pendingLeave)
-        #expect(tracker.leaveIfStillAway(pending).map(\.kind) == [.leaveProximity])
-        #expect(tracker.leaveIfStillAway(pending).isEmpty)
+        var session = self.session
+        let pending = try #require(session.tracker.pendingLeave)
+        #expect(session.confirmLeave(pending).map(\.kind) == [.leaveProximity])
+        #expect(session.confirmLeave(pending).isEmpty)
     }
 }
 
@@ -140,7 +144,7 @@ private func sample(_ t: Double, _ action: PenAction, x: Double = 1152, y: Doubl
 }
 
 private var tablet: PenTracker {
-    PenTracker(mapping: AreaMapping(tabletWidth: 2304, tabletHeight: 1440, display: Rect(x: 0, y: 0, width: 2560, height: 1440))!)
+    PenTracker(mapping: appMapping(TabletHello(width: 2304, height: 1440, xdpi: 249, ydpi: 249)))
 }
 
 @Test func penWithoutMappingDoesNothing() {
@@ -210,8 +214,10 @@ private var tablet: PenTracker {
 }
 
 @Test func emptyTabletOrDisplayHasNoMapping() {
-    #expect(AreaMapping(tabletWidth: 0, tabletHeight: 1440, display: Rect(x: 0, y: 0, width: 2560, height: 1440)) == nil)
-    #expect(AreaMapping(tabletWidth: 2304, tabletHeight: 1440, display: Rect(x: 0, y: 0, width: 0, height: 0)) == nil)
+    let display = Rect(x: 0, y: 0, width: 2560, height: 1440)
+    #expect(PadGeometry(tablet: TabletHello(width: 0, height: 1440, xdpi: 249, ydpi: 249), display: display) == nil)
+    #expect(PadGeometry(tablet: TabletHello(width: 2304, height: 1440, xdpi: 249, ydpi: 249), display: Rect(x: 0, y: 0, width: 0, height: 0)) == nil)
+    #expect(AreaMapping(area: Rect(x: 0, y: 0, width: 0, height: 100), display: display) == nil)
 }
 
 @Test func flippingToTheEraserReentersAsANewTool() {
@@ -224,19 +230,24 @@ private var tablet: PenTracker {
 
 // MARK: - Mapping
 
-@Test func wideDisplayUsesAFullWidthBand() {
-    let m = AreaMapping(tabletWidth: 2304, tabletHeight: 1440, display: Rect(x: 100, y: 0, width: 2560, height: 1440))!
-    #expect(m.area == Rect(x: 0, y: 72, width: 2304, height: 1296))
+@Test func mapsTheAreaOntoTheDisplay() {
+    let m = AreaMapping(area: Rect(x: 0, y: 72, width: 2304, height: 1296), display: Rect(x: 100, y: 0, width: 2560, height: 1440))!
     #expect(m.screen(Point(x: 1152, y: 720)) == Point(x: 100 + 1280, y: 720))
     // Outside the band sticks to the display's edge, just inside it.
     let corner = m.screen(Point(x: 2400, y: -50))
     #expect(corner.y == 0 && corner.x < 2660 && corner.x > 2659)
 }
 
-@Test func tallDisplayUsesAFullHeightBand() {
-    let m = AreaMapping(tabletWidth: 2304, tabletHeight: 1440, display: Rect(x: 0, y: 0, width: 1440, height: 1440))!
-    #expect(m.area == Rect(x: 432, y: 0, width: 1440, height: 1440))
-    #expect(m.scale == 1)
+@Test func squareDisplayGetsTheFullHeightBelowTheButtons() {
+    let g = PadGeometry(tablet: TabletHello(width: 2304, height: 1440, xdpi: 249, ydpi: 249), display: Rect(x: 0, y: 0, width: 1440, height: 1440))!
+    let area = g.defaultArea
+    #expect(abs(area.minY - g.rowHeight) < 1e-9 && area.maxY == 1440 && area.width == area.height)
+    #expect(abs(area.minX + area.width / 2 - 1152) < 1e-9)
+}
+
+/// Where the app maps a tablet with nothing adjusted, onto a 2560×1440 display.
+func appMapping(_ hello: TabletHello, display: Rect = Rect(x: 0, y: 0, width: 2560, height: 1440)) -> AreaMapping {
+    AreaMapping(area: PadGeometry(tablet: hello, display: display)!.defaultArea, display: display)!
 }
 
 // MARK: - Wire
@@ -268,17 +279,11 @@ private var tablet: PenTracker {
     ])
 }
 
-@Test func areaMessageLayout() {
-    let data = Wire.area(Rect(x: 0, y: 72, width: 2304, height: 1296))
-    #expect(Array(data.prefix(3)) == [16, 0, 16])
-    #expect(data.count == 19)
-}
-
 @Test func sessionLogRoundTrips() {
     let lines = [
         "hello v1 2304x1440 dpi 249/249",
         "pen 35099.3511 a=1 1377.0,557.8 p=0.000 tilt=0.37 ori=2.23 b=1 tool=1",
-        "touch 35138.3500 flags=1 0:1210,733 1:1502,690",
+        "touch 35138.3500 flags=1 0:1210.0,733.5 1:1502.0,690.0",
     ]
     for line in lines {
         #expect(SessionLog.parse(line).map(SessionLog.line) == line)
@@ -295,12 +300,12 @@ private var tablet: PenTracker {
     tracker.clickRadius = 1.5 / 25.4 * 249
     var clicks: [Int] = []
     for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") {
-        switch try #require(SessionLog.parse(line)) {
-        case .hello(let h):
-            tracker.mapping = AreaMapping(tabletWidth: h.width, tabletHeight: h.height, display: Rect(x: 0, y: 0, width: 2560, height: 1440))
-        case .pen(let sample):
+        switch try #require(SessionLog.event(line)) {
+        case .tablet(.hello(let h)):
+            tracker.mapping = appMapping(h)
+        case .tablet(.pen(let sample)):
             clicks += tracker.process(sample).filter { $0.kind == .tipDown }.map(\.clicks)
-        case .touch:
+        default:
             break
         }
     }
@@ -446,7 +451,7 @@ private func pair(_ t: Double, _ a: (Double, Double), _ b: (Double, Double), beg
 }
 
 @Test func unclampedScreenPointsContinuePastTheArea() {
-    let m = AreaMapping(tabletWidth: 2304, tabletHeight: 1440, display: Rect(x: 0, y: 0, width: 2560, height: 1440))!
+    let m = appMapping(TabletHello(width: 2304, height: 1440, xdpi: 249, ydpi: 249))
     #expect(m.screen(Point(x: 1152, y: 30)).y == 0)
     #expect(m.unclampedScreen(Point(x: 1152, y: 30)).y < 0)
 }

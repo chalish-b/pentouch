@@ -23,6 +23,8 @@ final class GestureClients: @unchecked Sendable {
 
     /// The client to get the next touch session, if any claims it.
     var claimant: GestureClient? { claims.last }
+    /// Hears every claim and every claim given back.
+    var claimsChanged: (() -> Void)?
 
     /// Starts listening. `failed` hears why it can't, if it can't: apps then get trackpad gestures only.
     func start(failed: @escaping @Sendable (String) -> Void) {
@@ -60,6 +62,7 @@ final class GestureClients: @unchecked Sendable {
             guard let self else { return }
             claims.removeAll { $0 === client }
             if on { claims.append(client) }
+            claimsChanged?()
         }
         client.start()
     }

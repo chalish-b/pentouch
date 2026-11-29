@@ -70,6 +70,18 @@ final class Bridge {
         }
     }
 
+    /// Taps, the pen button, the tablet's buttons and the drawing area. Saved as they change.
+    var settings: PadSettings {
+        didSet {
+            guard settings != oldValue else { return }
+            if let data = try? JSONEncoder().encode(settings) { UserDefaults.standard.set(data, forKey: "settings") }
+            pipeline.setSettings(settings)
+        }
+    }
+
+    /// The drawing area is being adjusted on the tablet, as the input pipeline last said.
+    private(set) var adjustingArea = false
+
     private let pipeline = InputPipeline()
     /// Set once the app starts quitting, so nothing switches the bridge back on.
     var quitting = false
@@ -86,6 +98,28 @@ final class Bridge {
         let defaults = UserDefaults.standard
         displayChoice = defaults.string(forKey: "display") ?? ""
         deviceChoice = defaults.string(forKey: "device") ?? ""
+        let saved = defaults.data(forKey: "settings")
+        if let saved, let decoded = try? JSONDecoder().decode(PadSettings.self, from: saved) {
+            settings = decoded
+        } else {
+            // Kept aside rather than overwritten by the defaults at the next change, in case a
+            // later version can read it.
+            if let saved { defaults.set(saved, forKey: "unreadableSettings") }
+            settings = PadSettings()
+        }
+        pipeline.setSettings(settings)
+        pipeline.watchAdjusting { [weak self] change in
+            Task { @MainActor in
+                guard let self else { return }
+                switch change {
+                case .started:
+                    self.adjustingArea = true
+                case .ended(let saved):
+                    self.adjustingArea = false
+                    if let saved { self.settings.area = saved.placement }
+                }
+            }
+        }
         updateDisplay()
         pipeline.startGestureClients { [weak self] problem in
             Task { @MainActor in self?.clientsProblem = problem }
@@ -115,6 +149,18 @@ final class Bridge {
         let number = displays.first { $0.id == displayChoice }?.number ?? CGMainDisplayID()
         let b = CGDisplayBounds(number)
         pipeline.setDisplay(Rect(x: b.minX, y: b.minY, width: b.width, height: b.height))
+    }
+
+    // MARK: - Drawing area
+
+    /// Lets the fingers move and resize the drawing area on the tablet, until Done there or
+    /// `finishAdjustingArea()`.
+    func adjustArea() {
+        pipeline.startAdjusting()
+    }
+
+    func finishAdjustingArea() {
+        pipeline.finishAdjusting()
     }
 
     // MARK: - Accessibility

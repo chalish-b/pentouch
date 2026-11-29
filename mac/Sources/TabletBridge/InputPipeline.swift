@@ -2,38 +2,45 @@ import AppKit
 import MacInput
 import TabletCore
 
-/// Everything between the tablet's samples and macOS input: gesture recognition, pen tracking and
-/// posting. All of it runs on one high-priority queue, in the order the samples arrive.
+/// Between the tablet and macOS input. What everything means is decided by `TabletSession`; this
+/// feeds it, records what it's fed, posts what it returns, and runs its timers. All of it runs on
+/// one high-priority queue, in the order the samples arrive.
 final class InputPipeline: @unchecked Sendable {
     let queue = DispatchQueue(label: "TabletBridge.input", qos: .userInteractive)
 
-    /// What belongs to one connection. It starts fresh with every connection and is dropped when the
-    /// connection ends, so nothing about the pen or fingers can carry over to the next one.
+    /// The current connection.
     private struct Connection {
         let id: Int
         let link: TabletLink
-        var recognizer = GestureRecognizer()
-        var tracker = PenTracker()
-        var hello: TabletHello?
         /// The app getting the current touch session as raw motion, if one claimed it when it began.
         var rawClient: GestureClient?
     }
 
+    private var session = TabletSession()
     private var connection: Connection?
     private var connectionCount = 0
+    private let actions = ActionPoster()
     private let gestures = GesturePoster()
     private let pen = PenPoster()
     private lazy var clients = GestureClients(queue: queue)
-    private var display = Rect(x: 0, y: 0, width: 1, height: 1)
+    /// Adjusting the area started, or ended: with Done, which saves the area, or with the tablet
+    /// going away, which doesn't.
+    enum Adjusting: Sendable {
+        case started
+        case ended(saved: TabletSession.SavedArea?)
+    }
+    private var adjusting: (@Sendable (Adjusting) -> Void)?
     private var recording: FileHandle?
 
     /// How long a hover exit or a lift waits for the pen to show up again before it counts as the
     /// pen leaving.
     private let leaveDelay = 0.06
+    /// How long a tablet button stays lit after it fires.
+    private let flashDuration = 0.15
 
     init() {
-        // TABLET_BRIDGE_RECORD=<file> records every sample in the session log format, for tuning
-        // and test fixtures.
+        // TABLET_BRIDGE_RECORD=<file> records every sample, and every change of settings, display,
+        // connection or area adjusting, in the session log format, for tuning and test fixtures.
         if let path = ProcessInfo.processInfo.environment["TABLET_BRIDGE_RECORD"] {
             FileManager.default.createFile(atPath: path, contents: nil)
             recording = FileHandle(forWritingAtPath: path)
@@ -42,16 +49,49 @@ final class InputPipeline: @unchecked Sendable {
 
     /// Lets apps ask for gestures as raw motion. `failed` hears why, if they can't.
     func startGestureClients(failed: @escaping @Sendable (String) -> Void) {
-        queue.async { [self] in clients.start(failed: failed) }
+        queue.async { [self] in
+            // The session hears whether any app claims the gestures, so recordings replay it.
+            clients.claimsChanged = { [unowned self] in
+                let claimed = clients.claimant != nil
+                if claimed != session.claimed { feed(.claimed(claimed)) }
+            }
+            clients.start(failed: failed)
+        }
+    }
+
+    /// `changed` hears each time adjusting the area starts or ends, including when the tablet goes
+    /// away mid-way.
+    func watchAdjusting(_ changed: @escaping @Sendable (Adjusting) -> Void) {
+        queue.async { [self] in adjusting = changed }
     }
 
     // MARK: - From any thread
 
     func setDisplay(_ rect: Rect) {
+        queue.async { [self] in feed(.display(rect)) }
+    }
+
+    func setSettings(_ settings: PadSettings) {
         queue.async { [self] in
-            display = rect
-            remap()
+            // A shortcut on the side button is typed by the session as it's pressed.
+            pen.sideButton = switch settings.penButton {
+            case .click(.right): .right
+            case .click(.middle): .center
+            case .shortcut, nil: nil
+            }
+            feed(.settings(settings))
         }
+    }
+
+    /// Lets the fingers move and resize the drawing area on the tablet, until Done there or
+    /// `finishAdjusting()`. Does nothing until the tablet has said how big it is.
+    func startAdjusting() {
+        queue.async { [self] in feed(.adjusting(true)) }
+    }
+
+    /// Saves the area where it is, as Done on the tablet does.
+    func finishAdjusting() {
+        queue.async { [self] in feed(.adjusting(false)) }
     }
 
     // MARK: - On the queue
@@ -61,78 +101,66 @@ final class InputPipeline: @unchecked Sendable {
         dispatchPrecondition(condition: .onQueue(queue))
         connectionCount += 1
         connection = Connection(id: connectionCount, link: link)
+        feed(.connected(true))
     }
 
     /// The connection ended: lift the pen and close any gesture, so nothing is left held down.
     func detach() {
         dispatchPrecondition(condition: .onQueue(queue))
-        guard var c = connection.take() else { return }
-        c.tracker.finish().forEach(pen.post)
-        c.recognizer.finish().forEach { post($0, c) }
+        guard connection != nil else { return }
+        feed(.connected(false))
+        connection = nil
     }
 
     func handle(_ message: TabletMessage) {
         dispatchPrecondition(condition: .onQueue(queue))
-        // Taken out while it changes, so its state isn't copied for every sample.
-        guard var c = connection.take() else { return }
-        defer { connection = c }
-        if let recording { recording.write(Data((SessionLog.line(message) + "\n").utf8)) }
-        switch message {
-        case .hello(let h):
-            c.hello = h
-            c.tracker.clickInterval = NSEvent.doubleClickInterval
-            c.tracker.clickRadius = 1.5 / 25.4 * (h.xdpi + h.ydpi) / 2
-            remap(&c)
-        case .touch(let frame):
-            if c.recognizer.isIdle {
-                // Each touch session goes either to an app that asked for raw motion, or out as
-                // trackpad events.
-                c.rawClient = clients.claimant
-                c.recognizer.config.rawMotion = c.rawClient != nil
-            }
-            for gesture in c.recognizer.process(frame) { post(gesture, c) }
-        case .pen(let sample):
-            for gesture in c.recognizer.pen(inRange: sample.inRange) { post(gesture, c) }
-            let before = c.tracker.pendingLeave
-            c.tracker.process(sample).forEach(pen.post)
-            if let pending = c.tracker.pendingLeave, pending != before {
-                let id = c.id
-                queue.asyncAfter(deadline: .now() + leaveDelay) { [self] in
-                    guard connection?.id == id else { return }
-                    connection!.tracker.leaveIfStillAway(pending).forEach(pen.post)
-                }
-            }
-        }
+        guard connection != nil else { return }
+        if case .hello = message { session.clickInterval = NSEvent.doubleClickInterval }
+        feed(.tablet(message))
     }
 
-    private func post(_ gesture: Gesture, _ c: Connection) {
+    /// Records the entry, runs it through the session, and does what it says.
+    private func feed(_ event: TabletSession.Event) {
+        recording?.write(Data((SessionLog.line(event) + "\n").utf8))
+        let wasAdjusting = session.adjusting
+        let out = session.handle(event)
+        if out.gesturesStarted {
+            connection?.rawClient = session.recognizer.config.rawMotion ? clients.claimant : nil
+        }
+        out.actions.forEach(actions.post)
+        out.pen.forEach(pen.post)
+        out.gestures.forEach(post)
+        if let layout = out.layout { connection?.link.send(Wire.layout(layout)) }
+        if let pending = out.pendingLeave, let id = connection?.id {
+            queue.asyncAfter(deadline: .now() + leaveDelay) { [self] in
+                guard connection?.id == id else { return }
+                session.confirmLeave(pending).forEach(pen.post)
+            }
+        }
+        if let flash = out.flash, let id = connection?.id {
+            queue.asyncAfter(deadline: .now() + flashDuration) { [self] in
+                guard connection?.id == id, let layout = session.endFlash(flash) else { return }
+                connection?.link.send(Wire.layout(layout))
+            }
+        }
+        if session.adjusting != wasAdjusting { adjusting?(session.adjusting ? .started : .ended(saved: out.savedArea)) }
+    }
+
+    private func post(_ gesture: Gesture) {
         switch gesture {
         case .transformBegan(let at):
-            guard let mapping = c.tracker.mapping else { return }
-            c.rawClient?.begin(at: mapping.unclampedScreen(at))
+            guard let mapping = session.tracker.mapping else { return }
+            connection?.rawClient?.begin(at: mapping.unclampedScreen(at))
         case .transform(let t):
-            guard let mapping = c.tracker.mapping else { return }
-            c.rawClient?.move(Transform(from: mapping.unclampedScreen(t.from), to: mapping.unclampedScreen(t.to),
+            guard let mapping = session.tracker.mapping else { return }
+            connection?.rawClient?.move(Transform(from: mapping.unclampedScreen(t.from), to: mapping.unclampedScreen(t.to),
                                         scale: t.scale, degrees: t.degrees))
         case .transformEnded:
-            c.rawClient?.end()
+            connection?.rawClient?.end()
         default:
             // Pan so the content follows the fingers.
-            let scale = c.tracker.mapping?.scale ?? 1
+            let scale = session.tracker.mapping?.scale ?? 1
             gestures.post(gesture) { dx, dy in (dx * scale, dy * scale) }
         }
-    }
-
-    private func remap() {
-        guard connection != nil else { return }
-        remap(&connection!)
-    }
-
-    /// Maps the tablet onto the display and shows the tablet which part that is.
-    private func remap(_ c: inout Connection) {
-        guard let hello = c.hello,
-              let mapping = AreaMapping(tabletWidth: hello.width, tabletHeight: hello.height, display: display) else { return }
-        c.tracker.mapping = mapping
-        c.link.send(Wire.area(mapping.area))
     }
 }

@@ -1,6 +1,8 @@
 # Tablet Bridge
 
-Turns an Android tablet with a pen (tested on a Samsung tablet with an S Pen) into a screenless drawing tablet for the Mac, over USB. The pen arrives as a real tablet pen, with pressure, tilt, hover and the side button as a right click, mapped onto a Mac display. Finger gestures on the tablet work like a trackpad: two-finger tap to undo, three-finger tap to redo, and two-finger pan, pinch and twist.
+Turns an Android tablet with a pen (tested on a Samsung tablet with an S Pen) into a screenless drawing tablet for the Mac, over USB. The pen arrives as a real tablet pen, with pressure, tilt, hover and the side button, mapped onto a Mac display. Finger gestures on the tablet work like a trackpad: two-finger tap to undo, three-finger tap to redo, and two-finger pan, pinch and twist.
+
+In Settings, the two-, three- and four-finger taps, the side button, and a row of buttons along the tablet's top edge (starting in the top-right corner, tapped with a finger) can each type a shortcut or click the right or middle mouse button. The drawing area can be made smaller and moved: Adjust Drawing Area in the menu lets you drag and pinch it on the tablet itself.
 
 Apps that can apply pan, zoom and rotation at once, like on a touchscreen, can ask for the gestures as raw motion instead of trackpad events. The included Krita plugin does that for Krita's canvas.
 
@@ -8,13 +10,13 @@ It's one menu bar app on the Mac. Opening it turns everything on: it waits for t
 
 ## Layout
 
-- `android/`: the tablet app. A black fullscreen surface that streams every pen and finger sample to the Mac and shows an outline of the area that maps onto the display. It makes no decisions.
+- `android/`: the tablet app. A black fullscreen surface that streams every pen and finger sample to the Mac and draws what the Mac tells it to: the outline of the area that maps onto the display, and the buttons. It makes no decisions.
 - `mac/`: a Swift package.
-  - `TabletCore`: the wire protocol, gesture recognition and pen mapping. No macOS input, so it's tested by replaying recorded sessions from `Tests/TabletCoreTests/Fixtures`.
+  - `TabletCore`: the wire protocol, gesture recognition, pen mapping, the settings, and the tablet's layout, buttons and area adjusting, tied together by `TabletSession`. No macOS input, so it's tested by replaying recorded sessions from `Tests/TabletCoreTests/Fixtures`.
   - `MacInput`: posts gestures and pen events as macOS input.
   - `TabletBridge`: the menu bar app.
   - `tablet-gestures`: the finger gestures alone, read with `getevent` over adb, for use beside VirtualTablet (`tablet-draw.sh`).
-- `krita/`: a Krita plugin that takes two-finger gestures as raw motion while the cursor is over a canvas, and pans, zooms and rotates the canvas at once, keeping the image under the fingers.
+- `krita/`: a Krita plugin that takes two-finger gestures as raw motion while Krita is the active app, and pans, zooms and rotates the active canvas at once, keeping the image under the fingers.
 - `docs/protocol.md`: the messages between the two apps, and for gesture clients like the Krita plugin.
 - `scripts/build.sh`: builds both apps and installs `~/Applications/Tablet Bridge.app`.
 
@@ -30,7 +32,7 @@ It also copies the Krita plugin into Krita's plugin folder. Enable it once under
 
 Tests: `cd mac && /usr/bin/swift test`.
 
-To record a live session for tuning or a new fixture, start the app with `TABLET_BRIDGE_RECORD=/path/to/file.txt "$HOME/Applications/Tablet Bridge.app/Contents/MacOS/TabletBridge"`.
+To record a live session for tuning or a new fixture, start the app with `TABLET_BRIDGE_RECORD=/path/to/file.txt "$HOME/Applications/Tablet Bridge.app/Contents/MacOS/TabletBridge"`. The recording has every sample from the tablet, and every change of settings, display, connection or area adjusting on the Mac, so it replays through `TabletSession`, the same code the app runs.
 
 ## Signing
 

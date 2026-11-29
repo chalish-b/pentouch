@@ -1,5 +1,6 @@
 package com.chalish.tabletbridge
 
+import android.graphics.RectF
 import java.nio.ByteBuffer
 
 /** The messages exchanged with the Mac. See docs/protocol.md at the repo root. */
@@ -13,7 +14,7 @@ object Wire {
     const val PEN = 3
 
     // Mac → tablet
-    const val AREA = 16
+    const val LAYOUT = 17
 
     const val TOUCH_BEGAN = 1
     const val TOUCH_CANCELED = 2
@@ -66,6 +67,24 @@ object Wire {
             put(tool.toByte())
         }
 
+    /** What to show, as the Mac sent it. Null if the message is cut short. */
+    fun layout(payload: ByteArray): Layout? = try {
+        val b = ByteBuffer.wrap(payload)
+        fun rect() = RectF(b.float, b.float, b.float, b.float)
+        val adjusting = b.get().toInt() and 1 != 0
+        val area = rect()
+        val buttons = List(b.get().toInt() and 0xff) {
+            val frame = rect()
+            val flags = b.get().toInt()
+            val title = ByteArray(b.get().toInt() and 0xff).also { b.get(it) }
+            Layout.Button(frame, String(title, Charsets.UTF_8), pressed = flags and 1 != 0, inactive = flags and 2 != 0)
+        }
+        val caption = ByteArray(b.get().toInt() and 0xff).also { b.get(it) }
+        Layout(area, buttons, adjusting, String(caption, Charsets.UTF_8))
+    } catch (_: java.nio.BufferUnderflowException) {
+        null
+    }
+
     private inline fun message(type: Int, length: Int, fill: ByteBuffer.() -> Unit): ByteArray {
         val buffer = ByteBuffer.allocate(3 + length)  // big-endian by default
         buffer.put(type.toByte())
@@ -73,4 +92,9 @@ object Wire {
         buffer.fill()
         return buffer.array()
     }
+}
+
+/** The Mac's choice of what the tablet shows: the drawing area's outline and the buttons. */
+class Layout(val area: RectF, val buttons: List<Button>, val adjusting: Boolean, val caption: String) {
+    class Button(val frame: RectF, val title: String, val pressed: Boolean, val inactive: Boolean)
 }

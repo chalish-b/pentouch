@@ -40,6 +40,8 @@ public struct Transform: Equatable, Sendable {
 }
 
 public struct GestureConfig: Sendable {
+    /// How many fingers can tap together.
+    public static let tapFingers = 2...4
     /// A tap is short and keeps every finger nearly still.
     public var tapMaxDuration = 0.35
     public var tapMaxTravel = 30.0
@@ -143,7 +145,7 @@ public struct GestureRecognizer {
             out += s.endMotion()
             // Every finger that landed must have been down at the same time, so a staggered
             // three-finger tap (one lifts before the last lands) does nothing rather than undo.
-            if !s.ignored && !s.moved && (2...3).contains(s.maxFingers) && s.landed == s.maxFingers
+            if !s.ignored && !s.moved && GestureConfig.tapFingers.contains(s.maxFingers) && s.landed == s.maxFingers
                 && time - s.start <= config.tapMaxDuration && s.maxTravel <= config.tapMaxTravel {
                 out.append(.tap(fingers: s.maxFingers))
             }
@@ -157,10 +159,15 @@ public struct GestureRecognizer {
     /// Ends any pan, zoom or rotation in progress, for when the input stream stops mid-gesture.
     /// The pen doesn't carry over either: by the time input resumes it may be far away.
     public mutating func finish() -> [Gesture] {
-        defer {
-            session = nil
-            penInRange = false
-        }
+        defer { penInRange = false }
+        return interrupt()
+    }
+
+    /// Ends any pan, zoom or rotation in progress and forgets the touch session, for when its
+    /// fingers go elsewhere. Unlike `finish()`, the pen stays where it was: a pen hovering still
+    /// sends nothing new, and it must keep fingers from counting.
+    public mutating func interrupt() -> [Gesture] {
+        defer { session = nil }
         return session?.endMotion() ?? []
     }
 

@@ -4,20 +4,19 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.RectF
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 
 /**
- * The drawing surface: black, with an outline of the part that maps onto the Mac display.
- * It draws no strokes; it reports every sample to the Mac. The system's hover pointer still shows
- * where the pen is.
+ * The drawing surface: black, with an outline of the part that maps onto the Mac display and the
+ * buttons the Mac asked for. It draws no strokes and decides nothing; it reports every sample to
+ * the Mac, which tells it what to show. The system's hover pointer still shows where the pen is.
  */
 class PadView(context: Context) : View(context) {
     var connected = false
         set(value) { field = value; invalidate() }
-    var area: RectF? = null
+    var layout: Layout? = null
         set(value) { field = value; invalidate() }
     private var penTouching = false
 
@@ -27,9 +26,27 @@ class PadView(context: Context) : View(context) {
         strokeWidth = 2 * density
         color = Color.rgb(70, 70, 70)
     }
+    // While adjusting the area: lit up, as something to grab.
+    private val adjustingOutline = Paint().apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 3 * density
+        color = Color.rgb(170, 170, 170)
+    }
+    private val adjustingFill = Paint().apply { color = Color.rgb(28, 28, 28) }
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(90, 90, 90)
         textSize = 18 * density
+        textAlign = Paint.Align.CENTER
+    }
+    private val buttonEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.5f * density
+        color = Color.rgb(90, 90, 90)
+    }
+    private val buttonFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(24, 24, 24) }
+    private val buttonPressedFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(120, 120, 120) }
+    private val buttonTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(180, 180, 180)
         textAlign = Paint.Align.CENTER
     }
 
@@ -55,13 +72,44 @@ class PadView(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        val area = area
-        if (connected && area != null) {
-            val inset = outline.strokeWidth / 2
-            canvas.drawRect(area.left + inset, area.top + inset, area.right - inset, area.bottom - inset, outline)
-        } else if (!connected) {
+        if (!connected) {
             canvas.drawText("Waiting for the Mac", width / 2f, height / 2f, label)
+            return
         }
+        val layout = layout ?: return
+        drawArea(canvas, layout)
+        for (button in layout.buttons) drawButton(canvas, button)
+    }
+
+    private fun drawArea(canvas: Canvas, layout: Layout) {
+        val area = layout.area
+        if (area.width() <= 0 || area.height() <= 0) return
+        val paint = if (layout.adjusting) adjustingOutline else outline
+        val inset = paint.strokeWidth / 2
+        if (layout.adjusting) canvas.drawRect(area, adjustingFill)
+        if (layout.caption.isNotEmpty()) canvas.drawText(layout.caption, area.centerX(), area.centerY(), label)
+        canvas.drawRect(area.left + inset, area.top + inset, area.right - inset, area.bottom - inset, paint)
+    }
+
+    private fun drawButton(canvas: Canvas, button: Layout.Button) {
+        val f = button.frame
+        val radius = 6 * density
+        canvas.drawRoundRect(f, radius, radius, if (button.pressed) buttonPressedFill else buttonFill)
+        val inset = buttonEdge.strokeWidth / 2
+        buttonEdge.color = if (button.inactive) Color.rgb(50, 50, 50) else Color.rgb(90, 90, 90)
+        canvas.drawRoundRect(f.left + inset, f.top + inset, f.right - inset, f.bottom - inset, radius, radius, buttonEdge)
+        // As large as fits, up to a comfortable size.
+        buttonTitle.textSize = 16 * density
+        val room = f.width() - 8 * density
+        val measured = buttonTitle.measureText(button.title)
+        if (measured > room && measured > 0) buttonTitle.textSize *= room / measured
+        buttonTitle.color = when {
+            button.pressed -> Color.WHITE
+            button.inactive -> Color.rgb(80, 80, 80)
+            else -> Color.rgb(180, 180, 180)
+        }
+        val baseline = f.centerY() - (buttonTitle.ascent() + buttonTitle.descent()) / 2
+        canvas.drawText(button.title, f.centerX(), baseline, buttonTitle)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {

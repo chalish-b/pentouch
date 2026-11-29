@@ -1,6 +1,5 @@
 package com.chalish.tabletbridge
 
-import android.graphics.RectF
 import android.net.LocalServerSocket
 import android.net.LocalSocket
 import android.os.Handler
@@ -21,26 +20,26 @@ import kotlin.concurrent.thread
  */
 object Link {
     interface Listener {
-        /** Whether a Mac is connected, and the part of the screen it maps (null until it says). */
-        fun onState(connected: Boolean, area: RectF?)
+        /** Whether a Mac is connected, and what it wants shown (null until it says). */
+        fun onState(connected: Boolean, layout: Layout?)
     }
 
     /** Told on the main thread, and told the current state as soon as it's set. */
     var listener: Listener? = null
         set(value) {
             field = value
-            value?.onState(connected, area)
+            value?.onState(connected, layout)
         }
 
     // Only touched on the main thread.
     private var connected = false
-    private var area: RectF? = null
+    private var layout: Layout? = null
 
-    private fun update(connected: Boolean, area: RectF?) {
+    private fun update(connected: Boolean, layout: Layout?) {
         main.post {
             this.connected = connected
-            this.area = area
-            listener?.onState(connected, area)
+            this.layout = layout
+            listener?.onState(connected, layout)
         }
     }
 
@@ -87,7 +86,7 @@ object Link {
             hello?.let { queue.put(it) }
             outbox = queue
         }
-        update(connected = true, area = null)
+        update(connected = true, layout = null)
 
         val writer = thread(name = "link-write", isDaemon = true) {
             try {
@@ -113,10 +112,8 @@ object Link {
                 val length = input.readUnsignedShort()
                 val payload = ByteArray(length)
                 input.readFully(payload)
-                if (type == Wire.AREA && length >= 16) {
-                    val b = java.nio.ByteBuffer.wrap(payload)
-                    val area = RectF(b.float, b.float, b.float, b.float)
-                    update(connected = true, area = area.takeIf { it.width() > 0 && it.height() > 0 })
+                if (type == Wire.LAYOUT) {
+                    Wire.layout(payload)?.let { update(connected = true, layout = it) }
                 }
             }
         } catch (_: IOException) {
@@ -127,7 +124,7 @@ object Link {
         queue.offer(STOP)
         writer.join(1000)
         runCatching { socket.close() }
-        update(connected = false, area = null)
+        update(connected = false, layout = null)
     }
 
     private val STOP = ByteArray(0)

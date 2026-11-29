@@ -65,14 +65,33 @@ public enum Wire {
     static let hello: UInt8 = 1
     static let touch: UInt8 = 2
     static let pen: UInt8 = 3
-    static let area: UInt8 = 16
+    static let layout: UInt8 = 17
 
-    /// The `area` message: the part of the tablet that maps onto the display, for its outline.
-    public static func area(_ rect: Rect) -> Data {
+    /// The `layout` message: what the tablet shows, the drawing area's outline and the buttons.
+    public static func layout(_ layout: PadLayout) -> Data {
+        var payload = Writer()
+        func rect(_ r: Rect) { for value in [r.minX, r.minY, r.maxX, r.maxY] { payload.f32(value) } }
+        payload.u8(layout.adjusting ? 1 : 0)
+        rect(layout.area)
+        let buttons = layout.buttons.prefix(255)
+        payload.u8(UInt8(buttons.count))
+        for button in buttons {
+            rect(button.frame)
+            payload.u8((button.pressed ? 1 : 0) | (button.active ? 0 : 2))
+            // Whole characters, up to 64 bytes, so the message always fits its length field.
+            var title = Substring(button.title)
+            while title.utf8.count > 64 { title = title.dropLast() }
+            payload.u8(UInt8(title.utf8.count))
+            payload.data.append(contentsOf: title.utf8)
+        }
+        var caption = Substring(layout.caption)
+        while caption.utf8.count > 255 { caption = caption.dropLast() }
+        payload.u8(UInt8(caption.utf8.count))
+        payload.data.append(contentsOf: caption.utf8)
         var writer = Writer()
-        writer.u8(area)
-        writer.u16(16)
-        for value in [rect.minX, rect.minY, rect.maxX, rect.maxY] { writer.f32(value) }
+        writer.u8(Self.layout)
+        writer.u16(UInt16(payload.data.count))
+        writer.data.append(payload.data)
         return writer.data
     }
 }

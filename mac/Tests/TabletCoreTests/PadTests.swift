@@ -1,0 +1,508 @@
+import Foundation
+import Testing
+@testable import TabletCore
+
+// A 2304×1440 tablet on a 2560×1440 display.
+private let hello = TabletHello(width: 2304, height: 1440, xdpi: 249, ydpi: 249)
+private let display = Rect(x: 0, y: 0, width: 2560, height: 1440)
+private let geometry = PadGeometry(tablet: hello, display: display)!
+
+private let flip = PadAction.shortcut(Shortcut(keyCode: 0x2E, modifiers: [], key: "M"))
+private let brush = PadAction.shortcut(Shortcut(keyCode: 0x0B, modifiers: [], key: "B"))
+
+private func frame(_ t: Double, _ fingers: [Int: (Double, Double)], began: Bool = false, canceled: Bool = false) -> TouchFrame {
+    TouchFrame(time: t, fingers: fingers.sorted { $0.key < $1.key }.map { Finger(id: $0.key, position: Point(x: $0.value.0, y: $0.value.1)) },
+               watchedFromStart: began, canceled: canceled)
+}
+
+private func settings(_ buttons: PadButton...) -> PadSettings {
+    var s = PadSettings()
+    s.buttons = buttons
+    return s
+}
+
+/// A button in the top-right corner, for `ButtonTouches` alone.
+private let corner = PadLayout.Button(action: .button(flip), title: "Flip", frame: Rect(x: 2010, y: 5, width: 180, height: 110),
+                                      target: Rect(x: 2000, y: 0, width: 200, height: 120))
+
+/// A connected tablet, run through `TabletSession` as the app runs it, keeping what it produces.
+private struct Pad {
+    var session: TabletSession
+    var actions: [PadAction] = []
+    var gestures: [Gesture] = []
+    var pen: [PenEvent] = []
+    var layouts: [PadLayout] = []
+    var flash: Int?
+
+    init(_ settings: PadSettings = PadSettings()) {
+        session = TabletSession(settings: settings, display: display)
+        feed(.connected(true))
+        feed(.tablet(.hello(hello)))
+    }
+
+    mutating func feed(_ event: TabletSession.Event) {
+        let out = session.handle(event)
+        actions += out.actions
+        gestures += out.gestures
+        pen += out.pen
+        if let layout = out.layout { layouts.append(layout) }
+        flash = out.flash ?? flash
+    }
+
+    mutating func touch(_ f: TouchFrame) { feed(.tablet(.touch(f))) }
+
+    var shown: PadLayout { session.pad.shown! }
+
+    /// The middle of the button that does `action`, as last shown.
+    func center(of action: PadLayout.Action) -> (Double, Double) {
+        let b = shown.buttons.first { $0.action == action }!
+        return (b.target.minX + b.target.width / 2, b.target.minY + b.target.height / 2)
+    }
+}
+
+// MARK: - Layout
+
+@Test func defaultAreaKeepsItsFullWidthBelowTheButtonRow() {
+    let area = geometry.defaultArea
+    #expect(area.width == 2304 && area.height == 1296)
+    #expect(area.minY >= geometry.rowHeight && area.maxY <= 1440)
+    // 10 mm of buttons.
+    #expect(abs(geometry.rowHeight - 98.0) < 0.1)
+}
+
+@Test func buttonsStartInTheTopRightCorner() {
+    let buttons = geometry.layout(settings(PadButton(label: "A"), PadButton(label: "B"), PadButton(label: "C"))).buttons
+    #expect(buttons.map(\.title) == ["A", "B", "C"])
+    #expect(buttons[0].target.maxX == 2304)
+    #expect(buttons[1].target.maxX == buttons[0].target.minX)
+    #expect(buttons[2].target.maxX == buttons[1].target.minX)
+    for b in buttons {
+        #expect(b.active && b.target.minY == 0 && b.target.height == geometry.rowHeight)
+        // Drawn inside its target.
+        #expect(b.frame.minX > b.target.minX && b.frame.maxX < b.target.maxX && b.frame.maxY < b.target.maxY)
+    }
+}
+
+@Test func tooManyButtonsNarrowToFit() {
+    let many = PadSettings.withButtons(30)
+    let buttons = geometry.layout(many, adjusting: geometry.defaultArea).buttons
+    #expect(buttons.count == 32)
+    #expect(buttons.first!.target.maxX == 2304)
+    // Done and Reset still fit beside them, without overlapping.
+    let users = buttons.filter { !$0.active }, controls = buttons.filter(\.active)
+    #expect(controls.map(\.title) == ["Done", "Reset"])
+    #expect(users.map(\.target.minX).min()! >= controls.map(\.target.maxX).max()! - 1e-9)
+}
+
+@Test func adjustingKeepsTheButtonsWhereTheyAre() {
+    let s = settings(PadButton(label: "Flip", action: flip))
+    let normal = geometry.layout(s)
+    let adjusting = geometry.layout(s, adjusting: Rect(x: 0, y: 200, width: 1000, height: 562.5))
+    #expect(!normal.adjusting && adjusting.adjusting && adjusting.area.minY == 200)
+    #expect(adjusting.buttons[0].target == normal.buttons[0].target && !adjusting.buttons[0].active)
+    #expect(adjusting.buttons.dropFirst().map(\.action) == [.done, .reset])
+    // From the other corner.
+    #expect(adjusting.buttons[1].target.minX == 0)
+}
+
+@Test func buttonWithoutLabelShowsItsAction() {
+    #expect(PadButton(action: .shortcut(Shortcut(keyCode: 0x2E, modifiers: [.command, .shift], key: "M"))).title == "⇧⌘M")
+    #expect(PadButton(action: .click(.right)).title == "Right Click")
+    #expect(PadButton(label: "  ").title == "")
+}
+
+@Test func placementsSurviveTheRoundTrip() {
+    let rect = geometry.clamped(x: 400, y: 300, width: 1200)
+    #expect(geometry.area(for: geometry.placement(for: rect)) == rect)
+}
+
+@Test func placementsStayInsideTheFreePart() {
+    let huge = geometry.area(for: AreaPlacement(x: -1, y: -1, width: 5))
+    #expect(huge.minY == geometry.rowHeight && huge.width == geometry.maxAreaWidth)
+    let tiny = geometry.area(for: AreaPlacement(x: 2, y: 2, width: 0.01))
+    #expect(tiny.width == geometry.minAreaWidth && tiny.maxX == 2304 && tiny.maxY == 1440)
+    #expect(abs(tiny.width / tiny.height - 16.0 / 9) < 1e-9)
+}
+
+// MARK: - Buttons
+
+@Test func tappingAButtonFiresIt() {
+    var b = ButtonTouches()
+    b.setButtons([corner])
+    var (rest, fired) = b.process(frame(0, [0: (2100, 60)], began: true))
+    #expect(rest.fingers.isEmpty && fired.isEmpty && b.pressed == [0])
+    (rest, fired) = b.process(frame(0.1, [:]))
+    #expect(fired.map(\.action) == [.button(flip)] && b.pressed.isEmpty)
+}
+
+@Test func buttonFiresOnlyWhenLiftedOnIt() {
+    var b = ButtonTouches()
+    b.setButtons([corner])
+    _ = b.process(frame(0, [0: (2100, 60)], began: true))
+    _ = b.process(frame(0.1, [0: (2100, 400)]))
+    #expect(b.pressed.isEmpty)
+    let (rest, fired) = b.process(frame(0.2, [:]))
+    // Slid off: nothing, and the finger never became a gesture either.
+    #expect(fired.isEmpty && rest.fingers.isEmpty)
+}
+
+@Test func withdrawnTouchFiresNothing() {
+    var b = ButtonTouches()
+    b.setButtons([corner])
+    _ = b.process(frame(0, [0: (2100, 60)], began: true))
+    let lifted = b.process(frame(0.1, [:], canceled: true))
+    #expect(lifted.fired.isEmpty)
+}
+
+@Test func fingerSlidingOntoAButtonDoesNotPressIt() {
+    var b = ButtonTouches()
+    b.setButtons([corner])
+    _ = b.process(frame(0, [0: (2100, 400)], began: true))
+    let (rest, _) = b.process(frame(0.1, [0: (2100, 60)]))
+    #expect(rest.fingers.count == 1 && b.pressed.isEmpty)
+    let lifted = b.process(frame(0.2, [:]))
+    #expect(lifted.fired.isEmpty)
+}
+
+/// Reordering or rebinding under a held finger keeps the rectangle but changes what it does.
+@Test func buttonsChangingUnderAFingerFireNothing() {
+    var b = ButtonTouches()
+    b.setButtons([corner])
+    _ = b.process(frame(0, [0: (2100, 60)], began: true))
+    var other = corner
+    other.action = .button(brush)
+    b.setButtons([other])
+    let (rest, _) = b.process(frame(0.1, [0: (2100, 60)]))
+    #expect(rest.fingers.isEmpty)
+    let lifted = b.process(frame(0.2, [:]))
+    #expect(lifted.fired.isEmpty)
+}
+
+@Test func inactiveButtonsCanNotBePressed() {
+    var b = ButtonTouches()
+    var dimmed = corner
+    dimmed.active = false
+    b.setButtons([dimmed])
+    let (rest, _) = b.process(frame(0, [0: (2100, 60)], began: true))
+    #expect(rest.fingers.count == 1)
+}
+
+/// A finger resting on a button doesn't stop the other fingers' tap, or make the recognizer think
+/// it missed the start of the touch.
+@Test func gesturesWorkBesideAButtonFinger() {
+    var b = ButtonTouches()
+    var r = GestureRecognizer()
+    b.setButtons([corner])
+    var gestures: [Gesture] = []
+    for f in [frame(0, [0: (2100, 60)], began: true),
+              frame(0.5, [0: (2100, 60), 1: (800, 700)]),
+              frame(0.51, [0: (2100, 60), 1: (800, 700), 2: (1000, 700)]),
+              frame(0.6, [0: (2100, 60)]),
+              frame(0.8, [:])] {
+        let (rest, _) = b.process(f)
+        gestures += r.process(rest)
+    }
+    #expect(gestures == [.tap(fingers: 2)])
+}
+
+@Test func fourFingerTapIsATap() {
+    var r = GestureRecognizer()
+    var out = r.process(frame(0, [0: (100, 100), 1: (300, 100), 2: (500, 100), 3: (700, 100)], began: true))
+    out += r.process(frame(0.1, [:]))
+    #expect(out == [.tap(fingers: 4)])
+}
+
+// MARK: - Session
+
+@Test func tabletButtonTypesItsShortcutAndFlashes() throws {
+    var pad = Pad(settings(PadButton(label: "Flip", action: flip)))
+    let at = pad.center(of: .button(flip))
+    pad.touch(frame(0, [0: at], began: true))
+    #expect(pad.layouts.last!.buttons[0].pressed)
+    pad.touch(frame(0.1, [:]))
+    #expect(pad.actions == [flip] && pad.gestures.isEmpty)
+    // Still lit after the finger lifted, until the flash ends.
+    #expect(pad.shown.buttons[0].pressed)
+    let ended = pad.session.endFlash(try #require(pad.flash))
+    let after = try #require(ended)
+    #expect(!after.buttons[0].pressed)
+}
+
+/// Each flash ends on its own timer: an earlier button's can't cut a later one short.
+@Test func flashesEndSeparately() throws {
+    var pad = Pad(settings(PadButton(label: "Flip", action: flip), PadButton(label: "Brush", action: brush)))
+    pad.touch(frame(0, [0: pad.center(of: .button(flip))], began: true))
+    pad.touch(frame(0.05, [:]))
+    let first = try #require(pad.flash)
+    pad.touch(frame(0.1, [0: pad.center(of: .button(brush))], began: true))
+    pad.touch(frame(0.15, [:]))
+    _ = pad.session.endFlash(first)
+    #expect(!pad.shown.buttons[0].pressed && pad.shown.buttons[1].pressed)
+}
+
+@Test func sideButtonCanTypeAShortcut() {
+    var s = PadSettings()
+    s.penButton = brush
+    var pad = Pad(s)
+    pad.feed(.tablet(.pen(PenSample(time: 0, action: .hoverMove, position: Point(x: 1000, y: 700)))))
+    pad.feed(.tablet(.pen(PenSample(time: 0.1, action: .hoverMove, position: Point(x: 1000, y: 700), sideButton: true))))
+    pad.feed(.tablet(.pen(PenSample(time: 0.2, action: .hoverMove, position: Point(x: 1005, y: 700), sideButton: true))))
+    pad.feed(.tablet(.pen(PenSample(time: 0.3, action: .hoverMove, position: Point(x: 1005, y: 700)))))
+    #expect(pad.actions == [brush])
+}
+
+/// Only Done saves the area; losing the tablet mid-way saves nothing.
+@Test func onlyDoneSavesTheArea() {
+    var session = TabletSession(display: display)
+    _ = session.handle(.connected(true))
+    _ = session.handle(.tablet(.hello(hello)))
+    _ = session.handle(.adjusting(true))
+    #expect(session.handle(.connected(false)).savedArea == nil)
+    _ = session.handle(.connected(true))
+    _ = session.handle(.tablet(.hello(hello)))
+    _ = session.handle(.adjusting(true))
+    #expect(session.handle(.adjusting(false)).savedArea == TabletSession.SavedArea(placement: nil))
+}
+
+/// A pen held still in hover sends nothing new while the area is adjusted, and after Done it
+/// still keeps fingers from counting.
+@Test func penHoveringThroughAdjustingStillBlocksTaps() {
+    var pad = Pad()
+    pad.feed(.tablet(.pen(PenSample(time: 0, action: .hoverMove, position: Point(x: 1000, y: 700)))))
+    pad.feed(.adjusting(true))
+    pad.feed(.adjusting(false))
+    pad.touch(frame(1, [1: (900, 800), 2: (1300, 800)], began: true))
+    pad.touch(frame(1.1, [:]))
+    #expect(pad.actions.isEmpty)
+}
+
+/// Raw motion goes to whoever claimed it when the touch began, and the claim is an event, so a
+/// recording replays it.
+@Test func claimsChooseRawMotionPerTouch() {
+    var pad = Pad()
+    pad.feed(.claimed(true))
+    var started = false
+    for f in [frame(0, [1: (900, 800), 2: (1300, 800)], began: true), frame(0.5, [1: (1000, 800), 2: (1400, 800)])] {
+        let out = pad.session.handle(.tablet(.touch(f)))
+        started = started || out.gesturesStarted
+        pad.gestures += out.gestures
+    }
+    #expect(started && pad.session.recognizer.config.rawMotion)
+    #expect(pad.gestures.contains { if case .transformBegan = $0 { true } else { false } })
+    #expect(SessionLog.event(SessionLog.line(.claimed(true))) == .claimed(true))
+}
+
+/// A finger already on a button when the tablet connects never fires it.
+@Test func buttonHeldFromBeforeTheConnectionFiresNothing() {
+    var pad = Pad(settings(PadButton(label: "Flip", action: flip)))
+    let at = pad.center(of: .button(flip))
+    pad.touch(frame(0, [0: at]))
+    pad.touch(frame(0.1, [:]))
+    #expect(pad.actions.isEmpty)
+}
+
+@Test func adjustingMovesTheAreaAndDoneSavesIt() {
+    var pad = Pad()
+    pad.feed(.adjusting(true))
+    #expect(pad.shown.adjusting)
+    let before = pad.shown.area
+    // The default area sits at the bottom: up is the way it can go.
+    pad.touch(frame(0, [0: (1000, 800)], began: true))
+    pad.touch(frame(0.1, [0: (1000, 750)]))
+    pad.touch(frame(0.2, [:]))
+    // Not mapped until it's done, and no gestures meanwhile.
+    #expect(pad.session.tracker.mapping!.area == before && pad.gestures.isEmpty)
+    let done = pad.center(of: .done)
+    pad.touch(frame(1, [0: done], began: true))
+    pad.touch(frame(1.1, [:]))
+    #expect(!pad.session.adjusting && pad.session.pad.settings.area != nil)
+    #expect(pad.session.tracker.mapping!.area != before && pad.session.tracker.mapping!.area == pad.shown.area)
+}
+
+/// Starting to adjust lets go of the pen, and the pen stays away until it's done.
+@Test func adjustingTakesThePenAway() {
+    var pad = Pad()
+    pad.feed(.tablet(.pen(PenSample(time: 0, action: .down, position: Point(x: 1000, y: 700), pressure: 0.5))))
+    pad.feed(.adjusting(true))
+    #expect(pad.pen.map(\.kind) == [.enterProximity, .tipDown, .tipUp, .leaveProximity])
+    pad.feed(.tablet(.pen(PenSample(time: 0.1, action: .move, position: Point(x: 1010, y: 700), pressure: 0.5))))
+    #expect(pad.pen.count == 4)
+}
+
+/// Fingers still on the area when Done is tapped belong to neither the area nor the gestures:
+/// lifting them mustn't undo.
+@Test func fingersLeftDownAfterDoneAreNotATap() {
+    var pad = Pad()
+    pad.feed(.adjusting(true))
+    let done = pad.center(of: .done)
+    pad.touch(frame(0, [1: (900, 800), 2: (1300, 800)], began: true))
+    pad.touch(frame(0.1, [1: (900, 800), 2: (1300, 800), 0: done]))
+    pad.touch(frame(0.2, [1: (900, 800), 2: (1300, 800)]))
+    #expect(!pad.session.adjusting)
+    pad.touch(frame(0.3, [1: (900, 800), 2: (1300, 800)]))
+    pad.touch(frame(0.35, [:]))
+    #expect(pad.gestures.isEmpty)
+    #expect(pad.actions.isEmpty)
+    // The next touch is a gesture again.
+    pad.touch(frame(1, [1: (900, 800), 2: (1300, 800)], began: true))
+    pad.touch(frame(1.1, [:]))
+    #expect(pad.actions == [.shortcut(.undo)])
+}
+
+/// Starting to adjust from the Mac while a finger holds a tablet button: it can't turn into Done.
+@Test func adjustingUnderAHeldButtonFiresNothing() {
+    var pad = Pad(settings(PadButton(label: "Flip", action: flip)))
+    let at = pad.center(of: .button(flip))
+    pad.touch(frame(0, [0: at], began: true))
+    pad.feed(.adjusting(true))
+    pad.touch(frame(0.1, [:]))
+    #expect(pad.actions.isEmpty && pad.session.adjusting)
+}
+
+@Test func resetGoesBackToTheDefault() {
+    var s = PadSettings()
+    s.area = AreaPlacement(x: 0.2, y: 0.3, width: 0.4)
+    var pad = Pad(s)
+    pad.feed(.adjusting(true))
+    let reset = pad.center(of: .reset)
+    // Another finger keeps dragging while Reset lifts: the reset area doesn't move with it.
+    pad.touch(frame(0, [0: reset, 1: (1000, 900)], began: true))
+    pad.touch(frame(0.1, [1: (1006, 900)]))
+    #expect(pad.session.pad.editor?.placement == nil && pad.shown.area == geometry.defaultArea)
+}
+
+@Test func losingTheTabletStopsAdjusting() {
+    var pad = Pad()
+    pad.feed(.adjusting(true))
+    pad.feed(.connected(false))
+    #expect(!pad.session.adjusting && pad.session.pad.settings.area == nil)
+}
+
+/// A recording replays through the session as it happened, Mac-side changes included.
+@Test func recordingsReplayTheirSettingsAndAdjusting() throws {
+    let s = settings(PadButton(label: "Flip", action: flip))
+    let at = Pad(s).center(of: .button(flip))
+    let lines = [
+        SessionLog.line(.display(display)),
+        SessionLog.line(.settings(s)),
+        SessionLog.line(.connected(true)),
+        SessionLog.line(.tablet(.hello(hello))),
+        SessionLog.line(.adjusting(true)),
+        SessionLog.line(.connected(false)),
+        SessionLog.line(.connected(true)),
+        SessionLog.line(.tablet(.hello(hello))),
+        SessionLog.line(.tablet(.touch(frame(0, [0: at], began: true)))),
+        SessionLog.line(.tablet(.touch(frame(0.1, [:])))),
+    ]
+    var session = TabletSession()
+    var actions: [PadAction] = []
+    var adjusted = false
+    for line in lines {
+        actions += session.handle(try #require(SessionLog.event(line))).actions
+        adjusted = adjusted || session.adjusting
+    }
+    #expect(session.pad.settings.buttons.map(\.label) == ["Flip"])
+    // Adjusting ended with the connection, so the tap reaches the button.
+    #expect(adjusted && !session.adjusting)
+    #expect(actions == [flip])
+}
+
+// MARK: - Adjusting the area
+
+@Test func oneFingerDragsTheArea() {
+    var e = AreaEditor(geometry: geometry, placement: AreaPlacement(x: 0.1, y: 0.3, width: 0.5))
+    let start = e.area
+    let landed = e.process(frame(0, [0: (1000, 800)]))
+    #expect(!landed)
+    let moved = e.process(frame(0.1, [0: (1100, 750)]))
+    #expect(moved)
+    #expect(abs(e.area.minX - (start.minX + 100)) < 1e-9 && abs(e.area.minY - (start.minY - 50)) < 1e-9 && e.area.width == start.width)
+    #expect(e.placement == geometry.placement(for: e.area))
+}
+
+@Test func draggingStopsAtTheButtonRow() {
+    var e = AreaEditor(geometry: geometry, placement: AreaPlacement(x: 0.1, y: 0.3, width: 0.5))
+    _ = e.process(frame(0, [0: (1000, 800)]))
+    _ = e.process(frame(0.1, [0: (1000, 0)]))
+    #expect(e.area.minY == geometry.rowHeight)
+}
+
+@Test func pinchResizesAroundTheFingers() {
+    var e = AreaEditor(geometry: geometry, placement: AreaPlacement(x: 0.2, y: 0.3, width: 0.4))
+    let start = e.area
+    _ = e.process(frame(0, [0: (1000, 800), 1: (1200, 800)]))
+    _ = e.process(frame(0.1, [0: (950, 800), 1: (1250, 800)]))
+    #expect(abs(e.area.width - start.width * 1.5) < 1e-9)
+    // The point between the fingers (1100, 800) stays over the same part of the area.
+    let before = (1100 - start.minX) / start.width, after = (1100 - e.area.minX) / e.area.width
+    #expect(abs(before - after) < 1e-9)
+    #expect(abs(e.area.width / e.area.height - 16.0 / 9) < 1e-9)
+}
+
+@Test func addingAFingerDoesNotJumpTheArea() {
+    var e = AreaEditor(geometry: geometry, placement: AreaPlacement(x: 0.2, y: 0.3, width: 0.4))
+    _ = e.process(frame(0, [0: (1000, 800)]))
+    let before = e.area
+    let jumped = e.process(frame(0.1, [0: (1000, 800), 1: (1500, 900)]))
+    #expect(!jumped)
+    #expect(e.area == before)
+}
+
+// MARK: - Settings
+
+@Test func emptySettingsLoadAsDefaults() throws {
+    let s = try JSONDecoder().decode(PadSettings.self, from: Data("{}".utf8))
+    #expect(s == PadSettings())
+    #expect(s.taps == [2: .shortcut(.undo), 3: .shortcut(.redo)])
+    #expect(s.penButton == .click(.right))
+}
+
+@Test func settingsSurviveTheRoundTrip() throws {
+    var s = PadSettings()
+    s.taps = [3: .shortcut(.redo), 4: .click(.middle)]
+    s.penButton = nil
+    s.buttons = [PadButton(label: "Flip", action: flip)]
+    s.area = AreaPlacement(x: 0.1, y: 0.2, width: 0.5)
+    let decoded = try JSONDecoder().decode(PadSettings.self, from: JSONEncoder().encode(s))
+    #expect(decoded == s)
+    // A two-finger tap set to nothing stays nothing.
+    #expect(decoded.taps[2] == nil)
+    // A side button set to nothing stays nothing, rather than going back to the default.
+    #expect(decoded.penButton == nil)
+}
+
+// MARK: - Wire
+
+@Test func layoutMessage() {
+    let layout = PadLayout(area: Rect(x: 0, y: 128, width: 2304, height: 1296),
+                           buttons: [PadLayout.Button(action: .button(flip), title: "Flip", frame: Rect(x: 2100, y: 7, width: 190, height: 113),
+                                                      target: Rect(x: 2093, y: 0, width: 211, height: 127), active: false, pressed: true)],
+                           adjusting: true, caption: "Drag")
+    let data = [UInt8](Wire.layout(layout))
+    let length = 1 + 16 + 1 + (16 + 1 + 1 + 4) + (1 + 4)
+    #expect(Array(data.prefix(3)) == [17, 0, UInt8(length)])
+    #expect(data.count == 3 + length)
+    #expect(data[3] == 1 && data[20] == 1)
+    #expect(Array(data.suffix(11)) == [3, 4] + Array("Flip".utf8) + [4] + Array("Drag".utf8))
+}
+
+@Test func longTitlesAreCutAtACharacter() {
+    let title = String(repeating: "é", count: 40)  // 80 bytes
+    let layout = PadLayout(area: Rect(x: 0, y: 0, width: 1, height: 1),
+                           buttons: [PadLayout.Button(action: .done, title: title, frame: Rect(x: 0, y: 0, width: 1, height: 1),
+                                                      target: Rect(x: 0, y: 0, width: 1, height: 1))],
+                           adjusting: true)
+    let data = [UInt8](Wire.layout(layout))
+    let start = 3 + 1 + 16 + 1 + 16 + 1
+    let titleLength = Int(data[start])
+    #expect(titleLength == 64)
+    #expect(String(bytes: data[(start + 1)...].prefix(titleLength), encoding: .utf8) == String(repeating: "é", count: 32))
+}
+
+private extension PadSettings {
+    static func withButtons(_ n: Int) -> PadSettings {
+        var s = PadSettings()
+        s.buttons = (0..<n).map { PadButton(label: "\($0)") }
+        return s
+    }
+}

@@ -7,7 +7,7 @@ public struct PenEvent: Equatable, Sendable {
         /// Hovering, or dragging while the tip or the side button is down.
         case move
         case tipDown, tipUp
-        /// The side button, which works like a mouse's right button.
+        /// The side button. What it does on the Mac is up to whoever posts the events.
         case buttonDown, buttonUp
     }
 

@@ -1,10 +1,9 @@
 import CoreGraphics
 import TabletCore
 
-/// Turns gestures into macOS input: shortcuts for taps, and the same scroll, magnify and rotate
-/// events a Magic Trackpad sends, so any app with trackpad support pans, zooms and rotates.
-/// Pan, zoom and rotate go to whatever is under the cursor, which is wherever the pen last hovered;
-/// the undo and redo shortcuts go to the frontmost app.
+/// Turns gestures into the same scroll, magnify and rotate events a Magic Trackpad sends, so any
+/// app with trackpad support pans, zooms and rotates. They go to whatever is under the cursor,
+/// which is wherever the pen last hovered.
 public final class GesturePoster {
     /// Multipliers on the fingers' own zoom and rotation; negative flips the direction.
     public var zoomScale = 1.0
@@ -18,8 +17,7 @@ public final class GesturePoster {
         switch gesture {
         // Trackpad events can't carry these: they only go to apps that ask for raw gestures.
         case .transformBegan, .transform, .transformEnded: break
-        case .tap(2): shortcut(key: keyZ, modifiers: [keyCommand])              // undo
-        case .tap(3): shortcut(key: keyZ, modifiers: [keyCommand, keyShift])    // redo
+        // What a tap types is up to whoever binds it.
         case .tap: break
 
         case .panBegan, .panEnded:
@@ -40,35 +38,6 @@ public final class GesturePoster {
     }
 
     // MARK: - Events
-
-    private let keyZ: CGKeyCode = 0x06
-    private let keyCommand: CGKeyCode = 0x37
-    private let keyShift: CGKeyCode = 0x38
-    private let modifierFlags: [CGKeyCode: CGEventFlags] = [0x37: .maskCommand, 0x38: .maskShift]
-
-    /// Types a shortcut the way a keyboard does: each modifier goes down before the key and comes
-    /// back up after it. Apps that follow held modifiers need the releases; Krita, for one, keeps
-    /// the color sampler on while it thinks Cmd is still down.
-    private func shortcut(key: CGKeyCode, modifiers: [CGKeyCode]) {
-        var flags: CGEventFlags = []
-        for modifier in modifiers {
-            flags.insert(modifierFlags[modifier]!)
-            post(modifier, down: true, flags: flags, type: .flagsChanged)
-        }
-        post(key, down: true, flags: flags)
-        post(key, down: false, flags: flags)
-        for modifier in modifiers.reversed() {
-            flags.remove(modifierFlags[modifier]!)
-            post(modifier, down: false, flags: flags, type: .flagsChanged)
-        }
-    }
-
-    private func post(_ key: CGKeyCode, down: Bool, flags: CGEventFlags, type: CGEventType? = nil) {
-        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down) else { return }
-        if let type { event.type = type }
-        event.flags = flags
-        event.post(tap: .cghidEventTap)
-    }
 
     /// Pixel scrolling, with the content following the fingers. Scroll events only carry whole
     /// pixels, so the fractions are carried over to the next event.
