@@ -2,17 +2,44 @@ import AppKit
 import SwiftUI
 import TabletCore
 
-/// What the taps, the pen and the tablet's buttons do. Changes apply straight away.
+/// The profiles, and what the selected one's taps, pen and tablet buttons do. Changes apply
+/// straight away.
 struct SettingsView: View {
     static let windowID = "settings"
     @Bindable var bridge: Bridge
     /// The shortcut field listening for a shortcut, if any: one at a time.
     @State private var recording: String?
+    /// The profile the delete button was clicked for, while asking.
+    @State private var deleting: Profile?
 
     private static let fingerNames = [2: "Two fingers", 3: "Three fingers", 4: "Four fingers"]
 
     var body: some View {
         Form {
+            Section {
+                LabeledContent("Profile") {
+                    HStack {
+                        ProfilePicker(bridge: bridge)
+                            .labelsHidden()
+                        Button { bridge.addProfile() } label: { Image(systemName: "plus") }
+                            .help("New profile, a copy of this one")
+                            .disabled(!bridge.canChangeProfile)
+                        Button { deleting = bridge.profiles.selected } label: { Image(systemName: "trash") }
+                            .help("Delete this profile")
+                            .disabled(!bridge.canChangeProfile || bridge.profiles.all.count == 1)
+                    }
+                    .buttonStyle(.borderless)
+                }
+                TextField("Name", text: $bridge.profileName, prompt: Text("Untitled"))
+            }
+            .confirmationDialog("Delete the profile “\(deleting?.title ?? "")”?",
+                                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                                presenting: deleting) { profile in
+                Button("Delete", role: .destructive) { bridge.deleteProfile(profile.id) }
+            } message: { _ in
+                Text("Its taps, pen settings, tablet buttons and drawing area go with it.")
+            }
+
             Section("Finger taps") {
                 ForEach(Array(GestureConfig.tapFingers), id: \.self) { n in
                     LabeledContent(Self.fingerNames[n] ?? "\(n) fingers") { field("tap\(n)", $bridge.settings.taps[n]) }
@@ -70,6 +97,18 @@ struct SettingsView: View {
         guard let from = buttons.firstIndex(where: { $0.id == id }), buttons.indices.contains(from + offset) else { return }
         buttons.swapAt(from, from + offset)
         bridge.settings.buttons = buttons
+    }
+}
+
+/// Switches between the profiles, when they can be switched.
+struct ProfilePicker: View {
+    @Bindable var bridge: Bridge
+
+    var body: some View {
+        Picker("Profile", selection: $bridge.profileID) {
+            ForEach(bridge.profiles.all) { Text($0.title).tag($0.id) }
+        }
+        .disabled(!bridge.canChangeProfile)
     }
 }
 

@@ -70,13 +70,44 @@ final class Bridge {
         }
     }
 
-    /// Taps, the pen button, the tablet's buttons and the drawing area. Saved as they change.
-    var settings: PadSettings {
+    /// Each with its own taps, pen button, tablet buttons and drawing area. Saved as they change.
+    private(set) var profiles: Profiles {
         didSet {
-            guard settings != oldValue else { return }
-            if let data = try? JSONEncoder().encode(settings) { UserDefaults.standard.set(data, forKey: "settings") }
-            pipeline.setSettings(settings)
+            guard profiles != oldValue else { return }
+            if let data = try? JSONEncoder().encode(profiles) { UserDefaults.standard.set(data, forKey: "profiles") }
+            if profiles.settings != oldValue.settings { pipeline.setSettings(profiles.settings) }
         }
+    }
+
+    /// The selected profile's settings, the ones in use.
+    var settings: PadSettings {
+        get { profiles.settings }
+        set { profiles.settings = newValue }
+    }
+
+    /// The selected profile's name.
+    var profileName: String {
+        get { profiles.name }
+        set { profiles.name = newValue }
+    }
+
+    /// The selected profile. Switching applies its settings straight away.
+    var profileID: UUID {
+        get { profiles.selectedID }
+        set { if canChangeProfile { profiles.select(newValue) } }
+    }
+
+    /// Whether the selected profile can change: not while the area is being adjusted, since Done
+    /// saves the area into whichever profile is selected then.
+    var canChangeProfile: Bool { !adjustingArea }
+
+    /// Adds a copy of the selected profile and switches to it.
+    func addProfile() {
+        if canChangeProfile { profiles.addCopy() }
+    }
+
+    func deleteProfile(_ id: UUID) {
+        if canChangeProfile { profiles.delete(id) }
     }
 
     /// The drawing area is being adjusted on the tablet, as the input pipeline last said.
@@ -98,16 +129,8 @@ final class Bridge {
         let defaults = UserDefaults.standard
         displayChoice = defaults.string(forKey: "display") ?? ""
         deviceChoice = defaults.string(forKey: "device") ?? ""
-        let saved = defaults.data(forKey: "settings")
-        if let saved, let decoded = try? JSONDecoder().decode(PadSettings.self, from: saved) {
-            settings = decoded
-        } else {
-            // Kept aside rather than overwritten by the defaults at the next change, in case a
-            // later version can read it.
-            if let saved { defaults.set(saved, forKey: "unreadableSettings") }
-            settings = PadSettings()
-        }
-        pipeline.setSettings(settings)
+        profiles = Self.loadProfiles(defaults)
+        pipeline.setSettings(profiles.settings)
         pipeline.watchAdjusting { [weak self] change in
             Task { @MainActor in
                 guard let self else { return }
@@ -128,6 +151,28 @@ final class Bridge {
                                                object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateDisplay() }
         }
+    }
+
+    /// The saved profiles. Settings saved before there were profiles become the first one, which is
+    /// saved straight away so it keeps its id. The old settings stay where they were, for an older
+    /// build to read.
+    private static func loadProfiles(_ defaults: UserDefaults) -> Profiles {
+        if let saved = defaults.data(forKey: "profiles") {
+            if let profiles = try? JSONDecoder().decode(Profiles.self, from: saved) { return profiles }
+            // Kept aside rather than overwritten at the next change, in case a later version can
+            // read it.
+            defaults.set(saved, forKey: "unreadableProfiles")
+        }
+        var profiles = Profiles()
+        if let saved = defaults.data(forKey: "settings") {
+            if let settings = try? JSONDecoder().decode(PadSettings.self, from: saved) {
+                profiles = Profiles(settings: settings)
+            } else {
+                defaults.set(saved, forKey: "unreadableSettings")
+            }
+        }
+        if let data = try? JSONEncoder().encode(profiles) { defaults.set(data, forKey: "profiles") }
+        return profiles
     }
 
     // MARK: - Displays

@@ -4,6 +4,8 @@ Turns an Android tablet with a pen (tested on a Samsung tablet with an S Pen) in
 
 In Settings, the two-, three- and four-finger taps, the side button, and a row of buttons along the tablet's top edge (starting in the top-right corner, tapped with a finger) can each press a shortcut, modifier keys on their own, or a mouse button. Tablet buttons and the side button work like keys: they hold it down for as long as they're held. Finger taps press it and let go at once. Clicking with the pen's tip can be switched off, so the pen only moves the pointer and clicks come from elsewhere, like the keyboard in a rhythm game. The drawing area can be made smaller and moved: Adjust Drawing Area in the menu lets you drag and pinch it on the tablet itself.
 
+All of that belongs to a profile, so different apps can have their own taps, buttons, pen settings and drawing area. Switch profiles from the menu or the top of Settings. A new profile starts as a copy of the one in use.
+
 Apps that can apply pan, zoom and rotation at once, like on a touchscreen, can ask for the gestures as raw motion instead of trackpad events. The included Krita plugin does that for Krita's canvas.
 
 It's one menu bar app on the Mac. Opening it turns everything on: it waits for the tablet, installs or updates the tablet app, opens it, and connects. Switching it off or quitting closes the tablet app and leaves nothing connected.

@@ -56,6 +56,9 @@ struct MenuView: View {
                 }
             }
 
+            Divider()
+            ProfilePicker(bridge: bridge)
+
             if case .connected = bridge.status {
                 Divider()
                 if bridge.adjustingArea {
