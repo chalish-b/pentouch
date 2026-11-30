@@ -4,54 +4,79 @@ import TabletCore
 /// Sends pen events to macOS the way a drawing tablet driver does: proximity events when the pen
 /// comes into and leaves range, and mouse events marked as tablet points that carry pressure and
 /// tilt. Apps with tablet support (Krita, Photoshop, Clip Studio) read them as a pen; everything
-/// else sees an ordinary mouse. The side button is a mouse button, the right one unless told
-/// otherwise, or none.
+/// else sees an ordinary mouse. The side button can hold a mouse button down with `press(_:)`, and
+/// the pen drags with it like a mouse would.
 public final class PenPoster {
-    public var sideButton: CGMouseButton? = .right
-    /// The mouse button the side button holds down, chosen when it went down, so a change of
-    /// setting mid-press can't leave a mouse button held down.
+    /// Held down by the side button: the pen's events carry them, as a mouse's do while modifier
+    /// keys are held.
+    public var modifiers: CGEventFlags = []
+    /// The mouse button the side button holds down.
     private var held: CGMouseButton?
+    /// The last pen event posted, where a press lands.
+    private var last: PenEvent?
     private let source = CGEventSource(stateID: .hidSystemState)
 
     public init() {}
 
     public func post(_ e: PenEvent) {
         let location = CGPoint(x: e.location.x, y: e.location.y)
+        last = e
         switch e.kind {
         case .enterProximity, .leaveProximity:
             postProximity(entering: e.kind == .enterProximity, at: location, eraser: e.eraser)
-            return
         case .tipDown: post(.leftMouseDown, e, at: location, button: .left, clicks: Int64(e.clicks))
         case .tipUp: post(.leftMouseUp, e, at: location, button: .left, clicks: Int64(e.clicks))
-        case .buttonDown:
-            held = sideButton
-            if held == .right { post(.rightMouseDown, e, at: location, button: .right, clicks: 1) }
-            if held == .center { post(.otherMouseDown, e, at: location, button: .center, clicks: 1) }
-        case .buttonUp:
-            if held == .right { post(.rightMouseUp, e, at: location, button: .right, clicks: 1) }
-            if held == .center { post(.otherMouseUp, e, at: location, button: .center, clicks: 1) }
-            held = nil
-        case .move:
+        case .move, .buttonDown, .buttonUp:
             if e.tip {
                 post(.leftMouseDragged, e, at: location, button: .left, clicks: Int64(e.clicks))
-            } else if e.button && held == .right {
-                post(.rightMouseDragged, e, at: location, button: .right, clicks: 1)
-            } else if e.button && held == .center {
-                post(.otherMouseDragged, e, at: location, button: .center, clicks: 1)
+            } else if let held {
+                post(Self.types(held).dragged, e, at: location, button: held, clicks: 1)
             } else {
                 post(.mouseMoved, e, at: location, button: .left, clicks: 0)
             }
         }
     }
 
-    /// The tablet's own button bits: the tip, and the side button as the mouse button it holds.
+    /// Holds a mouse button down where the pen is, until `release(_:)`.
+    public func press(_ button: PadAction.MouseButton) {
+        guard let e = last else { return }
+        let button = Self.button(button)
+        held = button
+        post(Self.types(button).down, e, at: CGPoint(x: e.location.x, y: e.location.y), button: button, clicks: 1)
+    }
+
+    public func release(_ button: PadAction.MouseButton) {
+        held = nil
+        guard let e = last else { return }
+        let button = Self.button(button)
+        post(Self.types(button).up, e, at: CGPoint(x: e.location.x, y: e.location.y), button: button, clicks: 1)
+    }
+
+    private static func button(_ button: PadAction.MouseButton) -> CGMouseButton {
+        switch button {
+        case .left: .left
+        case .right: .right
+        case .middle: .center
+        }
+    }
+
+    private static func types(_ button: CGMouseButton) -> (down: CGEventType, up: CGEventType, dragged: CGEventType) {
+        switch button {
+        case .left: (.leftMouseDown, .leftMouseUp, .leftMouseDragged)
+        case .right: (.rightMouseDown, .rightMouseUp, .rightMouseDragged)
+        default: (.otherMouseDown, .otherMouseUp, .otherMouseDragged)
+        }
+    }
+
+    /// The tablet's own button bits: the tip, and the mouse button the side button holds.
     private func tabletButtons(_ e: PenEvent) -> Int64 {
         let side: Int64 = switch held {
+        case .left: 1
         case .right: 2
         case .center: 4
         default: 0
         }
-        return (e.tip ? 1 : 0) | (e.button ? side : 0)
+        return (e.tip ? 1 : 0) | side
     }
 
     // Matches what VirtualTablet sends, which Krita, Photoshop and Clip Studio accept.
@@ -72,6 +97,7 @@ public final class PenPoster {
         event.setDoubleValueField(.tabletEventTiltX, value: e.tiltX)
         event.setDoubleValueField(.tabletEventTiltY, value: e.tiltY)
         event.setIntegerValueField(.tabletEventDeviceID, value: deviceID)
+        event.flags.formUnion(modifiers)
         event.post(tap: .cghidEventTap)
     }
 

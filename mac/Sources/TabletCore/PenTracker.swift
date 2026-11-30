@@ -40,9 +40,16 @@ public struct PenTracker {
     /// a mouse clicks twice without moving, so the radius is about a millimetre and a half.
     public var clickInterval = 0.5
     public var clickRadius = 15.0
+    /// Off, touching the tablet with the tip only moves the pointer, as hovering does, and clicks
+    /// come from elsewhere: the side button, finger taps, tablet buttons or the keyboard. Switching
+    /// it off lifts the tip on the next sample; switching it on waits for the next contact.
+    public var tipClicks = true
 
     private var inProximity = false
     private var tip = false
+    /// The tip is touching without clicking: it was while tip clicks were off, so it stays that way
+    /// until it lifts, and switching them on can't start a click wherever the pen rests.
+    private var pointerOnly = false
     private var button = false
     private var eraser = false
     private var last: PenEvent?
@@ -96,7 +103,11 @@ public struct PenTracker {
             out.append(event(.enterProximity))
         }
 
-        let tipNow = sample.action == .down || sample.action == .move
+        let touching = sample.action == .down || sample.action == .move
+        // Every touch down is a new contact, even if the last one's lift never reached the tracker.
+        if sample.action != .move { pointerOnly = false }
+        if touching && !tipClicks { pointerOnly = true }
+        let tipNow = touching && !pointerOnly
         let buttonNow = sample.sideButton && sample.action != .cancel
         if buttonNow != button {
             button = buttonNow

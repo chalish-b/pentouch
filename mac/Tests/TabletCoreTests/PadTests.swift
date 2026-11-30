@@ -33,6 +33,12 @@ private struct Pad {
     var pen: [PenEvent] = []
     var layouts: [PadLayout] = []
     var flash: Int?
+    /// What the side button pressed and let go of, in order.
+    var side: [Side] = []
+
+    enum Side: Equatable {
+        case press(PadAction), release(PadAction)
+    }
 
     init(_ settings: PadSettings = PadSettings()) {
         session = TabletSession(settings: settings, display: display)
@@ -41,10 +47,15 @@ private struct Pad {
     }
 
     mutating func feed(_ event: TabletSession.Event) {
-        let out = session.handle(event)
+        take(session.handle(event))
+    }
+
+    mutating func take(_ out: TabletSession.Output) {
         actions += out.actions
         gestures += out.gestures
+        if let release = out.release { side.append(.release(release)) }
         pen += out.pen
+        if let press = out.press { side.append(.press(press)) }
         if let layout = out.layout { layouts.append(layout) }
         flash = out.flash ?? flash
     }
@@ -240,15 +251,56 @@ private struct Pad {
     #expect(!pad.shown.buttons[0].pressed && pad.shown.buttons[1].pressed)
 }
 
-@Test func sideButtonCanTypeAShortcut() {
+private func hover(_ t: Double, x: Double = 1000, button: Bool = false) -> TabletSession.Event {
+    .tablet(.pen(PenSample(time: t, action: .hoverMove, position: Point(x: x, y: 700), sideButton: button)))
+}
+
+/// The side button holds down whatever it's bound to, like a key, for as long as it's held.
+@Test(arguments: [brush, .shortcut(.undo), .click(.left), .click(.right)])
+func sideButtonHoldsItsAction(action: PadAction) {
+    var s = PadSettings()
+    s.penButton = action
+    var pad = Pad(s)
+    pad.feed(hover(0))
+    pad.feed(hover(0.1, button: true))
+    #expect(pad.side == [.press(action)])
+    pad.feed(hover(0.2, x: 1005, button: true))
+    #expect(pad.side == [.press(action)])
+    pad.feed(hover(0.3, x: 1005))
+    #expect(pad.side == [.press(action), .release(action)])
+    #expect(pad.actions.isEmpty)
+}
+
+/// Rebinding the side button while it's held lets go of what it pressed, not the new binding.
+@Test func sideButtonLetsGoOfWhatItPressed() {
     var s = PadSettings()
     s.penButton = brush
     var pad = Pad(s)
-    pad.feed(.tablet(.pen(PenSample(time: 0, action: .hoverMove, position: Point(x: 1000, y: 700)))))
-    pad.feed(.tablet(.pen(PenSample(time: 0.1, action: .hoverMove, position: Point(x: 1000, y: 700), sideButton: true))))
-    pad.feed(.tablet(.pen(PenSample(time: 0.2, action: .hoverMove, position: Point(x: 1005, y: 700), sideButton: true))))
-    pad.feed(.tablet(.pen(PenSample(time: 0.3, action: .hoverMove, position: Point(x: 1005, y: 700)))))
-    #expect(pad.actions == [brush])
+    pad.feed(hover(0, button: true))
+    s.penButton = .click(.right)
+    pad.feed(.settings(s))
+    pad.feed(hover(0.1))
+    #expect(pad.side == [.press(brush), .release(brush)])
+}
+
+/// Nothing stays held when the tablet goes away or the pen leaves with the button down.
+@Test func sideButtonLetsGoWhenThePenGoes() throws {
+    var pad = Pad()
+    pad.feed(hover(0, button: true))
+    pad.feed(.connected(false))
+    #expect(pad.side == [.press(.click(.right)), .release(.click(.right))])
+
+    pad = Pad()
+    pad.feed(hover(0, button: true))
+    pad.feed(.tablet(.pen(PenSample(time: 0.1, action: .hoverExit, position: Point(x: 1000, y: 700), sideButton: true))))
+    pad.take(pad.session.confirmLeave(try #require(pad.session.tracker.pendingLeave)))
+    #expect(pad.side == [.press(.click(.right)), .release(.click(.right))])
+}
+
+@Test func modifiersAloneAreModifierOnly() {
+    #expect(Shortcut(keyCode: 0x3B, modifiers: [.control], key: "").isModifierOnly)
+    #expect(Shortcut(keyCode: 0x3B, modifiers: [.control], key: "").description == "⌃")
+    #expect(!Shortcut.undo.isModifierOnly)
 }
 
 /// Only Done saves the area; losing the tablet mid-way saves nothing.
@@ -461,7 +513,8 @@ private struct Pad {
     var s = PadSettings()
     s.taps = [3: .shortcut(.redo), 4: .click(.middle)]
     s.penButton = nil
-    s.buttons = [PadButton(label: "Flip", action: flip)]
+    s.tipClicks = false
+    s.buttons = [PadButton(label: "Flip", action: flip), PadButton(action: .click(.left))]
     s.area = AreaPlacement(x: 0.1, y: 0.2, width: 0.5)
     let decoded = try JSONDecoder().decode(PadSettings.self, from: JSONEncoder().encode(s))
     #expect(decoded == s)
@@ -469,6 +522,22 @@ private struct Pad {
     #expect(decoded.taps[2] == nil)
     // A side button set to nothing stays nothing, rather than going back to the default.
     #expect(decoded.penButton == nil)
+}
+
+@Test func tipClicksFollowTheSettings() {
+    var s = PadSettings()
+    s.tipClicks = false
+    var pad = Pad(s)
+    pad.feed(.tablet(.pen(PenSample(time: 0, action: .down, position: Point(x: 1000, y: 700), pressure: 0.5))))
+    pad.feed(.tablet(.pen(PenSample(time: 0.01, action: .up, position: Point(x: 1000, y: 700)))))
+    #expect(!pad.pen.contains { $0.kind == .tipDown || $0.kind == .tipUp })
+    // Settings carry over to the next connection.
+    pad.feed(.connected(true))
+    pad.feed(.tablet(.hello(hello)))
+    s.tipClicks = true
+    pad.feed(.settings(s))
+    pad.feed(.tablet(.pen(PenSample(time: 1, action: .down, position: Point(x: 1000, y: 700), pressure: 0.5))))
+    #expect(pad.pen.last?.kind == .tipDown)
 }
 
 // MARK: - Wire

@@ -25,6 +25,12 @@ public struct Shortcut: Codable, Hashable, Sendable, CustomStringConvertible {
         self.key = key
     }
 
+    /// Left and right Command, Shift, Option and Control.
+    public static let modifierKeyCodes: Set<UInt16> = [0x37, 0x36, 0x38, 0x3C, 0x3A, 0x3D, 0x3B, 0x3E]
+
+    /// Modifiers alone, held like any other key: `keyCode` is one of them, and `key` is empty.
+    public var isModifierOnly: Bool { Self.modifierKeyCodes.contains(keyCode) }
+
     /// The way macOS menus write it: ⌃⌥⇧⌘ then the key.
     public var description: String {
         var text = ""
@@ -39,19 +45,21 @@ public struct Shortcut: Codable, Hashable, Sendable, CustomStringConvertible {
     public static let redo = Shortcut(keyCode: 0x06, modifiers: [.command, .shift], key: "Z")
 }
 
-/// What a tap, a tablet button or the pen's side button does: types a shortcut, or clicks a mouse
-/// button where the cursor is.
+/// What a tap, a tablet button or the pen's side button presses: a shortcut, or a mouse button
+/// where the cursor is. Each works like a key: taps and tablet buttons press it and let go at once,
+/// and the side button holds it down for as long as it's held.
 public enum PadAction: Hashable, Sendable, CustomStringConvertible {
     case shortcut(Shortcut)
     case click(MouseButton)
 
     public enum MouseButton: String, Codable, Hashable, Sendable {
-        case right, middle
+        case left, right, middle
     }
 
     public var description: String {
         switch self {
         case .shortcut(let shortcut): shortcut.description
+        case .click(.left): "Left Click"
         case .click(.right): "Right Click"
         case .click(.middle): "Middle Click"
         }
@@ -123,6 +131,8 @@ public struct PadSettings: Codable, Hashable, Sendable {
     public var taps: [Int: PadAction] = [2: .shortcut(.undo), 3: .shortcut(.redo)]
     /// Nil does nothing.
     public var penButton: PadAction? = .click(.right)
+    /// Whether touching the tablet with the pen's tip clicks, or only moves the pointer.
+    public var tipClicks = true
     /// Along the tablet's top edge: the first in the top-right corner, the rest to its left.
     public var buttons: [PadButton] = []
     /// Nil is the largest area that fits.
@@ -131,7 +141,7 @@ public struct PadSettings: Codable, Hashable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case taps, penButton, buttons, area
+        case taps, penButton, tipClicks, buttons, area
     }
 
     // Every field is optional when decoding, so settings saved by an older version still load,
@@ -142,6 +152,7 @@ public struct PadSettings: Codable, Hashable, Sendable {
         taps = try c.decodeIfPresent([Int: PadAction].self, forKey: .taps) ?? defaults.taps
         // A side button set to nothing is stored as null, which is different from a missing key.
         penButton = c.contains(.penButton) ? try c.decodeIfPresent(PadAction.self, forKey: .penButton) : defaults.penButton
+        tipClicks = try c.decodeIfPresent(Bool.self, forKey: .tipClicks) ?? defaults.tipClicks
         buttons = try c.decodeIfPresent([PadButton].self, forKey: .buttons) ?? defaults.buttons
         area = try c.decodeIfPresent(AreaPlacement.self, forKey: .area)
     }
@@ -150,6 +161,7 @@ public struct PadSettings: Codable, Hashable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(taps, forKey: .taps)
         try c.encode(penButton, forKey: .penButton)
+        try c.encode(tipClicks, forKey: .tipClicks)
         try c.encode(buttons, forKey: .buttons)
         try c.encodeIfPresent(area, forKey: .area)
     }

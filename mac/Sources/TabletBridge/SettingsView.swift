@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import TabletCore
 
-/// What the taps, the pen's side button and the tablet's buttons do. Changes apply straight away.
+/// What the taps, the pen and the tablet's buttons do. Changes apply straight away.
 struct SettingsView: View {
     static let windowID = "settings"
     @Bindable var bridge: Bridge
@@ -21,6 +21,10 @@ struct SettingsView: View {
 
             Section("Pen") {
                 LabeledContent("Side button") { field("pen", $bridge.settings.penButton) }
+                Toggle(isOn: $bridge.settings.tipClicks) {
+                    Text("Click with the tip")
+                    Text("Off, the tip only moves the pointer, as hovering does.")
+                }
             }
 
             Section("Tablet buttons") {
@@ -69,8 +73,9 @@ struct SettingsView: View {
     }
 }
 
-/// Click it, then type a shortcut to record it; a click anywhere stops recording without changing
-/// it, so any key can be recorded, Escape included. Its menu has the mouse clicks, and None.
+/// Click it, then type a shortcut to record it, or press and let go of modifiers alone; a click
+/// anywhere stops recording without changing it, so any key can be recorded, Escape included. Its
+/// menu has the mouse clicks, and None.
 struct ActionField: View {
     @Binding var action: PadAction?
     @Binding var recording: Bool
@@ -87,6 +92,7 @@ struct ActionField: View {
             }
             .buttonStyle(.bordered)
             Menu {
+                Button("Left Click") { action = .click(.left) }
                 Button("Right Click") { action = .click(.right) }
                 Button("Middle Click") { action = .click(.middle) }
                 Divider()
@@ -115,20 +121,46 @@ struct ActionField: View {
         }
         let key = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard !event.isARepeat else { return nil }
-            let flags = event.modifierFlags, keyCode = event.keyCode, key = Self.name(of: event)
+            let modifiers = Self.modifiers(event.modifierFlags), keyCode = event.keyCode, key = Self.name(of: event)
             MainActor.assumeIsolated {
-                var modifiers: Shortcut.Modifiers = []
-                if flags.contains(.control) { modifiers.insert(.control) }
-                if flags.contains(.option) { modifiers.insert(.option) }
-                if flags.contains(.shift) { modifiers.insert(.shift) }
-                if flags.contains(.command) { modifiers.insert(.command) }
                 action = .shortcut(Shortcut(keyCode: keyCode, modifiers: modifiers, key: key))
                 recording = false
             }
             // Recorded, not typed.
             return nil
         }
-        monitors = [click, key].compactMap(\.self)
+        // Modifiers pressed and all let go with no key in between are recorded on their own.
+        let pressed = PressedModifiers()
+        let modifier = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
+            let now = Self.modifiers(event.modifierFlags), keyCode = event.keyCode
+            MainActor.assumeIsolated {
+                if !now.isEmpty {
+                    pressed.modifiers.formUnion(now)
+                    // Not Caps Lock or Fn, which change the flags too.
+                    if Shortcut.modifierKeyCodes.contains(keyCode) { pressed.keyCode = keyCode }
+                } else if !pressed.modifiers.isEmpty {
+                    action = .shortcut(Shortcut(keyCode: pressed.keyCode, modifiers: pressed.modifiers, key: ""))
+                    recording = false
+                }
+            }
+            return event
+        }
+        monitors = [click, key, modifier].compactMap(\.self)
+    }
+
+    private final class PressedModifiers {
+        var modifiers: Shortcut.Modifiers = []
+        /// The last of them pressed.
+        var keyCode: UInt16 = 0
+    }
+
+    nonisolated private static func modifiers(_ flags: NSEvent.ModifierFlags) -> Shortcut.Modifiers {
+        var modifiers: Shortcut.Modifiers = []
+        if flags.contains(.control) { modifiers.insert(.control) }
+        if flags.contains(.option) { modifiers.insert(.option) }
+        if flags.contains(.shift) { modifiers.insert(.shift) }
+        if flags.contains(.command) { modifiers.insert(.command) }
+        return modifiers
     }
 
     /// The key as the current keyboard layout types it, or its name for keys that type nothing visible.

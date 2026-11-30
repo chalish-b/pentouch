@@ -2,7 +2,7 @@
 
 Turns an Android tablet with a pen (tested on a Samsung tablet with an S Pen) into a screenless drawing tablet for the Mac, over USB. The pen arrives as a real tablet pen, with pressure, tilt, hover and the side button, mapped onto a Mac display. Finger gestures on the tablet work like a trackpad: two-finger tap to undo, three-finger tap to redo, and two-finger pan, pinch and twist.
 
-In Settings, the two-, three- and four-finger taps, the side button, and a row of buttons along the tablet's top edge (starting in the top-right corner, tapped with a finger) can each type a shortcut or click the right or middle mouse button. The drawing area can be made smaller and moved: Adjust Drawing Area in the menu lets you drag and pinch it on the tablet itself.
+In Settings, the two-, three- and four-finger taps, the side button, and a row of buttons along the tablet's top edge (starting in the top-right corner, tapped with a finger) can each press a shortcut, modifier keys on their own, or a mouse button. Taps and tablet buttons press it and let go at once; the side button holds it down for as long as it's held, like a key. Clicking with the pen's tip can be switched off, so the pen only moves the pointer and clicks come from elsewhere, like the keyboard in a rhythm game. The drawing area can be made smaller and moved: Adjust Drawing Area in the menu lets you drag and pinch it on the tablet itself.
 
 Apps that can apply pan, zoom and rotation at once, like on a touchscreen, can ask for the gestures as raw motion instead of trackpad events. The included Krita plugin does that for Krita's canvas.
 

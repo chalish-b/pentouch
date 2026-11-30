@@ -92,8 +92,8 @@ struct AppSessionTests {
     @Test func confirmingTheLastHoverExitLeavesProximity() throws {
         var session = self.session
         let pending = try #require(session.tracker.pendingLeave)
-        #expect(session.confirmLeave(pending).map(\.kind) == [.leaveProximity])
-        #expect(session.confirmLeave(pending).isEmpty)
+        #expect(session.confirmLeave(pending).pen.map(\.kind) == [.leaveProximity])
+        #expect(session.confirmLeave(pending).pen.isEmpty)
     }
 }
 
@@ -335,6 +335,37 @@ func appMapping(_ hello: TabletHello, display: Rect = Rect(x: 0, y: 0, width: 25
     #expect(t.process(sample(0.40, .down, x: 1160, pressure: 0.5)).map(\.clicks) == [0, 1])  // back in range, then down
     _ = t.process(sample(0.43, .up, x: 1160))
     #expect(t.process(sample(0.55, .down, x: 1161, pressure: 0.5)).map(\.clicks) == [2])
+}
+
+/// With tip clicks off, the tip only moves the pointer: the pen stays in proximity, and the side
+/// button still clicks.
+@Test func tipWithoutClicksOnlyMoves() throws {
+    var t = tablet
+    t.tipClicks = false
+    var out = t.process(sample(0, .hoverEnter))
+    out += t.process(sample(0.01, .hoverExit))
+    out += t.process(sample(0.02, .down, pressure: 0.5))
+    out += t.process(sample(0.03, .move, x: 1200, pressure: 0.6, button: true))
+    out += t.process(sample(0.04, .move, x: 1210, pressure: 0.6))
+    out += t.process(sample(0.05, .up, x: 1210))
+    out += t.leaveIfStillAway(try #require(t.pendingLeave))
+    #expect(out.map(\.kind) == [.enterProximity, .move, .move, .buttonDown, .buttonUp, .move, .leaveProximity])
+    #expect(out.allSatisfy { !$0.tip && $0.pressure == 0 && $0.clicks == 0 })
+}
+
+/// A contact that began without clicking stays that way when tip clicks come on, until it lifts.
+/// One that was clicking lifts as soon as they go off.
+@Test func switchingTipClicksWaitsForTheNextContact() {
+    var t = tablet
+    t.tipClicks = false
+    _ = t.process(sample(0, .down, pressure: 0.5))
+    t.tipClicks = true
+    #expect(t.process(sample(0.01, .move, x: 1200, pressure: 0.5)).map(\.kind) == [.move])
+    _ = t.process(sample(0.02, .up, x: 1200))
+    #expect(t.process(sample(0.03, .down, x: 1200, pressure: 0.5)).map(\.kind) == [.tipDown])
+    t.tipClicks = false
+    #expect(t.process(sample(0.04, .move, x: 1210, pressure: 0.5)).map(\.kind) == [.tipUp])
+    #expect(t.process(sample(0.05, .move, x: 1220, pressure: 0.5)).map(\.kind) == [.move])
 }
 
 // MARK: - Raw motion

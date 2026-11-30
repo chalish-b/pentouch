@@ -73,12 +73,6 @@ final class InputPipeline: @unchecked Sendable {
 
     func setSettings(_ settings: PadSettings) {
         queue.async { [self] in
-            // A shortcut on the side button is typed by the session as it's pressed.
-            pen.sideButton = switch settings.penButton {
-            case .click(.right): .right
-            case .click(.middle): .center
-            case .shortcut, nil: nil
-            }
             feed(.settings(settings))
         }
     }
@@ -128,13 +122,13 @@ final class InputPipeline: @unchecked Sendable {
             connection?.rawClient = session.recognizer.config.rawMotion ? clients.claimant : nil
         }
         out.actions.forEach(actions.post)
-        out.pen.forEach(pen.post)
+        perform(out)
         out.gestures.forEach(post)
         if let layout = out.layout { connection?.link.send(Wire.layout(layout)) }
         if let pending = out.pendingLeave, let id = connection?.id {
             queue.asyncAfter(deadline: .now() + leaveDelay) { [self] in
                 guard connection?.id == id else { return }
-                session.confirmLeave(pending).forEach(pen.post)
+                perform(session.confirmLeave(pending))
             }
         }
         if let flash = out.flash, let id = connection?.id {
@@ -144,6 +138,25 @@ final class InputPipeline: @unchecked Sendable {
             }
         }
         if session.adjusting != wasAdjusting { adjusting?(session.adjusting ? .started : .ended(saved: out.savedArea)) }
+    }
+
+    /// Posts the pen, with the side button letting go of what it held and pressing what it's bound
+    /// to where it does, so they land in order with the pen's own clicks and where the pen is.
+    private func perform(_ out: TabletSession.Output) {
+        for e in out.pen {
+            pen.post(e)
+            switch (e.kind, e.kind == .buttonUp ? out.release : out.press) {
+            case (.buttonUp, .shortcut(let shortcut)?):
+                actions.release(shortcut)
+                pen.modifiers = []
+            case (.buttonUp, .click(let button)?): pen.release(button)
+            case (.buttonDown, .shortcut(let shortcut)?):
+                actions.press(shortcut)
+                pen.modifiers = ActionPoster.flags(shortcut.modifiers)
+            case (.buttonDown, .click(let button)?): pen.press(button)
+            default: break
+            }
+        }
     }
 
     private func post(_ gesture: Gesture) {

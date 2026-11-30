@@ -27,15 +27,21 @@ public struct TabletSession {
     public var clickInterval = 0.5
     /// Whether an app claims the gestures, as of the last `.claimed`.
     public private(set) var claimed = false
+    /// What the side button holds down, chosen as it went down, so changing its binding mid-press
+    /// still lets go of what it pressed.
+    private var held: PadAction?
 
     public init(settings: PadSettings = PadSettings(), display: Rect = Rect(x: 0, y: 0, width: 1, height: 1)) {
         pad = TabletPad(settings: settings, display: display)
     }
 
     public struct Output {
-        /// To do, in order: finger taps, tablet buttons, and the side button when it's a shortcut.
-        /// A click from the side button is part of `pen` instead, held for as long as the button is.
+        /// To press and let go of at once, in order: finger taps and tablet buttons.
         public var actions: [PadAction] = []
+        /// The side button let go: let go of what it held, at its `.buttonUp` in `pen`.
+        public var release: PadAction?
+        /// The side button went down: hold this down, from its `.buttonDown` in `pen` until a `release`.
+        public var press: PadAction?
         /// Pans, zooms and rotations, as trackpad events or raw motion. Taps are already in `actions`.
         public var gestures: [Gesture] = []
         public var pen: [PenEvent] = []
@@ -86,11 +92,7 @@ public struct TabletSession {
             // While adjusting the area, the pen stays on the tablet.
             guard !adjusting else { break }
             let before = tracker.pendingLeave
-            let events = tracker.process(sample)
-            out.pen = events
-            if case .shortcut(let shortcut) = pad.settings.penButton, events.contains(where: { $0.kind == .buttonDown }) {
-                out.actions.append(.shortcut(shortcut))
-            }
+            follow(tracker.process(sample), &out)
             if let pending = tracker.pendingLeave, pending != before { out.pendingLeave = pending }
         case .display(let display):
             out.layout = pad.setDisplay(display)
@@ -104,14 +106,14 @@ public struct TabletSession {
             // Let go of everything first, so nothing stays held while the pen and fingers are away.
             // The recognizer still follows the pen, to keep fingers from counting while it's near.
             if adjusting {
-                out.pen += tracker.finish()
+                follow(tracker.finish(), &out)
                 take(recognizer.interrupt(), &out)
             }
         case .adjusting(false):
             out.layout = pad.finishAdjusting()
         case .connected:
             // Whether one is starting or one ended, the last one's pen and fingers are let go of.
-            out.pen += tracker.finish()
+            follow(tracker.finish(), &out)
             take(recognizer.finish(), &out)
             pad.connect()
             recognizer = GestureRecognizer()
@@ -124,12 +126,31 @@ public struct TabletSession {
         }
         // The pen goes wherever the area is now. Samples and finger movement can't move it.
         if !event.isSample || out.savedArea != nil { tracker.mapping = pad.mapping }
+        // Also after `.connected`, which starts a new tracker.
+        tracker.tipClicks = pad.settings.tipClicks
         return out
     }
 
     /// Confirms that the pen left, if nothing happened since `pending`.
-    public mutating func confirmLeave(_ pending: Int) -> [PenEvent] {
-        tracker.leaveIfStillAway(pending)
+    public mutating func confirmLeave(_ pending: Int) -> Output {
+        var out = Output()
+        follow(tracker.leaveIfStillAway(pending), &out)
+        return out
+    }
+
+    /// Passes pen events on, with the side button pressing and letting go of what it's bound to.
+    private mutating func follow(_ events: [PenEvent], _ out: inout Output) {
+        out.pen += events
+        for e in events {
+            if e.kind == .buttonUp, let action = held {
+                out.release = action
+                held = nil
+            }
+            if e.kind == .buttonDown {
+                held = pad.settings.penButton
+                out.press = held
+            }
+        }
     }
 
     public mutating func endFlash(_ flash: Int) -> PadLayout? {
