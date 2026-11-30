@@ -36,12 +36,17 @@ public struct TabletSession {
     }
 
     public struct Output {
-        /// To press and let go of at once, in order: finger taps and tablet buttons.
+        /// Finger taps, to press and let go of at once, in order.
         public var actions: [PadAction] = []
+        /// Tablet buttons let go of: let go of what they held.
+        public var released: [PadAction] = []
+        /// Tablet buttons pressed: hold these down until they're `released`.
+        public var pressed: [PadAction] = []
         /// The side button let go: let go of what it held, at its `.buttonUp` in `pen`.
-        public var release: PadAction?
-        /// The side button went down: hold this down, from its `.buttonDown` in `pen` until a `release`.
-        public var press: PadAction?
+        public var sideReleased: PadAction?
+        /// The side button went down: hold this down, from its `.buttonDown` in `pen` until it's
+        /// `sideReleased`.
+        public var sidePressed: PadAction?
         /// Pans, zooms and rotations, as trackpad events or raw motion. Taps are already in `actions`.
         public var gestures: [Gesture] = []
         public var pen: [PenEvent] = []
@@ -49,7 +54,7 @@ public struct TabletSession {
         public var layout: PadLayout?
         /// The pen may have left: confirm it with `confirmLeave(_:)` a moment later.
         public var pendingLeave: Int?
-        /// A button lit up as it fired: call `endFlash(_:)` with this a moment later.
+        /// A button lit up as it was let go of: call `endFlash(_:)` with this a moment later.
         public var flash: Int?
         /// Adjusting ended with Done, from the tablet or the Mac: where the area ended up, to save.
         public var savedArea: SavedArea?
@@ -75,7 +80,8 @@ public struct TabletSession {
             out.layout = pad.setHello(h)
         case .tablet(.touch(let frame)):
             let result = pad.touch(frame)
-            out.actions = result.actions
+            out.pressed = result.pressed
+            out.released = result.released
             out.layout = result.layout
             out.flash = result.flash
             if let rest = result.gestures {
@@ -115,7 +121,7 @@ public struct TabletSession {
             // Whether one is starting or one ended, the last one's pen and fingers are let go of.
             follow(tracker.finish(), &out)
             take(recognizer.finish(), &out)
-            pad.connect()
+            out.released = pad.connect()
             recognizer = GestureRecognizer()
             tracker = PenTracker()
         }
@@ -143,12 +149,12 @@ public struct TabletSession {
         out.pen += events
         for e in events {
             if e.kind == .buttonUp, let action = held {
-                out.release = action
+                out.sideReleased = action
                 held = nil
             }
             if e.kind == .buttonDown {
                 held = pad.settings.penButton
-                out.press = held
+                out.sidePressed = held
             }
         }
     }

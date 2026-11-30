@@ -93,8 +93,8 @@ struct ActionField: View {
             .buttonStyle(.bordered)
             Menu {
                 Button("Left Click") { action = .click(.left) }
-                Button("Right Click") { action = .click(.right) }
                 Button("Middle Click") { action = .click(.middle) }
+                Button("Right Click") { action = .click(.right) }
                 Divider()
                 Button("None") { action = nil }
             } label: {

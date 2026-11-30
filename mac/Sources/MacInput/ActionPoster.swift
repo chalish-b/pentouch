@@ -35,10 +35,9 @@ public final class ActionPoster {
         (.command, 0x37, .maskCommand),
     ]
 
-    /// The flags macOS gives events while these modifiers are down.
-    public static func flags(_ modifiers: Shortcut.Modifiers) -> CGEventFlags {
-        CGEventFlags(modifierKeys.filter { modifiers.contains($0.0) }.map(\.2))
-    }
+    /// Modifiers held down by shortcuts pressed and not yet let go. Every key event carries them,
+    /// as on a keyboard: with a button holding Shift, a tap that types A types a capital.
+    public private(set) var held: CGEventFlags = []
 
     // `press` and `release` type a shortcut the way a keyboard does: each modifier goes down before
     // the key and comes back up after it. Apps that follow held modifiers need the releases; Krita,
@@ -46,21 +45,18 @@ public final class ActionPoster {
 
     /// Holds a shortcut down until `release(_:)`.
     public func press(_ shortcut: Shortcut) {
-        var flags: CGEventFlags = []
         for (modifier, key, flag) in Self.modifierKeys where shortcut.modifiers.contains(modifier) {
-            flags.insert(flag)
-            post(key, down: true, flags: flags, type: .flagsChanged)
+            held.insert(flag)
+            post(key, down: true, flags: held, type: .flagsChanged)
         }
-        if !shortcut.isModifierOnly { post(CGKeyCode(shortcut.keyCode), down: true, flags: flags) }
+        if !shortcut.isModifierOnly { post(CGKeyCode(shortcut.keyCode), down: true, flags: held) }
     }
 
     public func release(_ shortcut: Shortcut) {
-        let modifiers = Self.modifierKeys.filter { shortcut.modifiers.contains($0.0) }
-        var flags = Self.flags(shortcut.modifiers)
-        if !shortcut.isModifierOnly { post(CGKeyCode(shortcut.keyCode), down: false, flags: flags) }
-        for (_, key, flag) in modifiers.reversed() {
-            flags.remove(flag)
-            post(key, down: false, flags: flags, type: .flagsChanged)
+        if !shortcut.isModifierOnly { post(CGKeyCode(shortcut.keyCode), down: false, flags: held) }
+        for (modifier, key, flag) in Self.modifierKeys.reversed() where shortcut.modifiers.contains(modifier) {
+            held.remove(flag)
+            post(key, down: false, flags: held, type: .flagsChanged)
         }
     }
 

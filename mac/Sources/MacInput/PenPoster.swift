@@ -4,23 +4,27 @@ import TabletCore
 /// Sends pen events to macOS the way a drawing tablet driver does: proximity events when the pen
 /// comes into and leaves range, and mouse events marked as tablet points that carry pressure and
 /// tilt. Apps with tablet support (Krita, Photoshop, Clip Studio) read them as a pen; everything
-/// else sees an ordinary mouse. The side button can hold a mouse button down with `press(_:)`, and
-/// the pen drags with it like a mouse would.
+/// else sees an ordinary mouse. Bindings hold mouse buttons down here with `press(_:)`, so the pen
+/// drags with them like a mouse would.
 public final class PenPoster {
-    /// Held down by the side button: the pen's events carry them, as a mouse's do while modifier
+    /// Modifiers held down by bindings: the pen's events carry them, as a mouse's do while modifier
     /// keys are held.
     public var modifiers: CGEventFlags = []
-    /// The mouse button the side button holds down.
+    /// The mouse button a binding holds down.
     private var held: CGMouseButton?
-    /// The last pen event posted, where a press lands.
+    /// The last pen event posted while the pen is in range, where a press lands.
     private var last: PenEvent?
+    /// Where a press lands: where the pen is, or the cursor while the pen is out of range.
+    private var here: CGPoint {
+        last.map { CGPoint(x: $0.location.x, y: $0.location.y) } ?? CGEvent(source: nil)?.location ?? .zero
+    }
     private let source = CGEventSource(stateID: .hidSystemState)
 
     public init() {}
 
     public func post(_ e: PenEvent) {
         let location = CGPoint(x: e.location.x, y: e.location.y)
-        last = e
+        last = e.kind == .leaveProximity ? nil : e
         switch e.kind {
         case .enterProximity, .leaveProximity:
             postProximity(entering: e.kind == .enterProximity, at: location, eraser: e.eraser)
@@ -37,19 +41,18 @@ public final class PenPoster {
         }
     }
 
-    /// Holds a mouse button down where the pen is, until `release(_:)`.
+    /// Holds a mouse button down where the pen is, until `release(_:)`. The side button and the
+    /// tablet's buttons both press here, so the pen drags with what they hold.
     public func press(_ button: PadAction.MouseButton) {
-        guard let e = last else { return }
         let button = Self.button(button)
         held = button
-        post(Self.types(button).down, e, at: CGPoint(x: e.location.x, y: e.location.y), button: button, clicks: 1)
+        post(Self.types(button).down, last, at: here, button: button, clicks: 1)
     }
 
     public func release(_ button: PadAction.MouseButton) {
         held = nil
-        guard let e = last else { return }
         let button = Self.button(button)
-        post(Self.types(button).up, e, at: CGPoint(x: e.location.x, y: e.location.y), button: button, clicks: 1)
+        post(Self.types(button).up, last, at: here, button: button, clicks: 1)
     }
 
     private static func button(_ button: PadAction.MouseButton) -> CGMouseButton {
@@ -69,14 +72,14 @@ public final class PenPoster {
     }
 
     /// The tablet's own button bits: the tip, and the mouse button the side button holds.
-    private func tabletButtons(_ e: PenEvent) -> Int64 {
+    private func tabletButtons(_ e: PenEvent?) -> Int64 {
         let side: Int64 = switch held {
         case .left: 1
         case .right: 2
         case .center: 4
         default: 0
         }
-        return (e.tip ? 1 : 0) | side
+        return (e?.tip == true ? 1 : 0) | side
     }
 
     // Matches what VirtualTablet sends, which Krita, Photoshop and Clip Studio accept.
@@ -84,18 +87,18 @@ public final class PenPoster {
     private let wacomPenPointerType: Int64 = 0x0802
     private let capabilities: Int64 = 0x25C7
 
-    private func post(_ type: CGEventType, _ e: PenEvent, at location: CGPoint, button: CGMouseButton, clicks: Int64) {
+    private func post(_ type: CGEventType, _ e: PenEvent?, at location: CGPoint, button: CGMouseButton, clicks: Int64) {
         guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: location, mouseButton: button)
         else { return }
         event.setIntegerValueField(.mouseEventSubtype, value: Int64(CGEventMouseSubtype.tabletPoint.rawValue))
         event.setIntegerValueField(.mouseEventClickState, value: clicks)
-        event.setDoubleValueField(.mouseEventPressure, value: e.pressure)
+        event.setDoubleValueField(.mouseEventPressure, value: e?.pressure ?? 0)
         event.setIntegerValueField(.tabletEventPointX, value: Int64(location.x))
         event.setIntegerValueField(.tabletEventPointY, value: Int64(location.y))
         event.setIntegerValueField(.tabletEventPointButtons, value: tabletButtons(e))
-        event.setDoubleValueField(.tabletEventPointPressure, value: e.pressure)
-        event.setDoubleValueField(.tabletEventTiltX, value: e.tiltX)
-        event.setDoubleValueField(.tabletEventTiltY, value: e.tiltY)
+        event.setDoubleValueField(.tabletEventPointPressure, value: e?.pressure ?? 0)
+        event.setDoubleValueField(.tabletEventTiltX, value: e?.tiltX ?? 0)
+        event.setDoubleValueField(.tabletEventTiltY, value: e?.tiltY ?? 0)
         event.setIntegerValueField(.tabletEventDeviceID, value: deviceID)
         event.flags.formUnion(modifiers)
         event.post(tap: .cghidEventTap)

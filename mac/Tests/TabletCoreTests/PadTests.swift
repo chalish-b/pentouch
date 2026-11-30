@@ -33,10 +33,10 @@ private struct Pad {
     var pen: [PenEvent] = []
     var layouts: [PadLayout] = []
     var flash: Int?
-    /// What the side button pressed and let go of, in order.
-    var side: [Side] = []
+    /// What the tablet's buttons and the side button held down and let go of, in order.
+    var keys: [Key] = []
 
-    enum Side: Equatable {
+    enum Key: Equatable {
         case press(PadAction), release(PadAction)
     }
 
@@ -53,9 +53,10 @@ private struct Pad {
     mutating func take(_ out: TabletSession.Output) {
         actions += out.actions
         gestures += out.gestures
-        if let release = out.release { side.append(.release(release)) }
+        keys += out.released.map(Key.release) + out.pressed.map(Key.press)
+        if let release = out.sideReleased { keys.append(.release(release)) }
         pen += out.pen
-        if let press = out.press { side.append(.press(press)) }
+        if let press = out.sidePressed { keys.append(.press(press)) }
         if let layout = out.layout { layouts.append(layout) }
         flash = out.flash ?? flash
     }
@@ -137,56 +138,56 @@ private struct Pad {
 
 // MARK: - Buttons
 
-@Test func tappingAButtonFiresIt() {
+/// A button works like a key: down as the finger lands, up as it lifts.
+@Test func buttonHoldsItsActionWhileTheFingerIsOnIt() {
     var b = ButtonTouches()
     b.setButtons([corner])
-    var (rest, fired) = b.process(frame(0, [0: (2100, 60)], began: true))
-    #expect(rest.fingers.isEmpty && fired.isEmpty && b.pressed == [0])
-    (rest, fired) = b.process(frame(0.1, [:]))
-    #expect(fired.map(\.action) == [.button(flip)] && b.pressed.isEmpty)
+    var out = b.process(frame(0, [0: (2100, 60)], began: true))
+    #expect(out.rest.fingers.isEmpty && out.pressed == [flip] && b.pressed == [0])
+    out = b.process(frame(0.5, [0: (2100, 60)]))
+    #expect(out.pressed.isEmpty && out.released.isEmpty)
+    out = b.process(frame(1, [:]))
+    #expect(out.released == [flip] && out.lifted == [0] && b.pressed.isEmpty)
 }
 
-@Test func buttonFiresOnlyWhenLiftedOnIt() {
+/// Sliding off the button keeps holding it until the finger lifts, and the finger never becomes
+/// a gesture.
+@Test func buttonHeldUntilTheFingerLifts() {
     var b = ButtonTouches()
     b.setButtons([corner])
     _ = b.process(frame(0, [0: (2100, 60)], began: true))
-    _ = b.process(frame(0.1, [0: (2100, 400)]))
-    #expect(b.pressed.isEmpty)
-    let (rest, fired) = b.process(frame(0.2, [:]))
-    // Slid off: nothing, and the finger never became a gesture either.
-    #expect(fired.isEmpty && rest.fingers.isEmpty)
+    let slid = b.process(frame(0.1, [0: (2100, 400)]))
+    #expect(slid.released.isEmpty && slid.rest.fingers.isEmpty)
+    #expect(b.process(frame(0.2, [:])).released == [flip])
 }
 
-@Test func withdrawnTouchFiresNothing() {
+@Test func withdrawnTouchLetsGo() {
     var b = ButtonTouches()
     b.setButtons([corner])
     _ = b.process(frame(0, [0: (2100, 60)], began: true))
-    let lifted = b.process(frame(0.1, [:], canceled: true))
-    #expect(lifted.fired.isEmpty)
+    #expect(b.process(frame(0.1, [:], canceled: true)).released == [flip])
 }
 
 @Test func fingerSlidingOntoAButtonDoesNotPressIt() {
     var b = ButtonTouches()
     b.setButtons([corner])
     _ = b.process(frame(0, [0: (2100, 400)], began: true))
-    let (rest, _) = b.process(frame(0.1, [0: (2100, 60)]))
-    #expect(rest.fingers.count == 1 && b.pressed.isEmpty)
-    let lifted = b.process(frame(0.2, [:]))
-    #expect(lifted.fired.isEmpty)
+    let on = b.process(frame(0.1, [0: (2100, 60)]))
+    #expect(on.rest.fingers.count == 1 && on.pressed.isEmpty && b.pressed.isEmpty)
+    #expect(b.process(frame(0.2, [:])).released.isEmpty)
 }
 
-/// Reordering or rebinding under a held finger keeps the rectangle but changes what it does.
-@Test func buttonsChangingUnderAFingerFireNothing() {
+/// Reordering or rebinding under a held finger: it lets go of what it pressed, not what's there now.
+@Test func buttonsChangingUnderAFingerLetGoOfWhatItPressed() {
     var b = ButtonTouches()
     b.setButtons([corner])
     _ = b.process(frame(0, [0: (2100, 60)], began: true))
     var other = corner
     other.action = .button(brush)
     b.setButtons([other])
-    let (rest, _) = b.process(frame(0.1, [0: (2100, 60)]))
-    #expect(rest.fingers.isEmpty)
+    #expect(b.process(frame(0.1, [0: (2100, 60)])).rest.fingers.isEmpty)
     let lifted = b.process(frame(0.2, [:]))
-    #expect(lifted.fired.isEmpty)
+    #expect(lifted.released == [flip] && lifted.fired.isEmpty)
 }
 
 @Test func inactiveButtonsCanNotBePressed() {
@@ -194,8 +195,8 @@ private struct Pad {
     var dimmed = corner
     dimmed.active = false
     b.setButtons([dimmed])
-    let (rest, _) = b.process(frame(0, [0: (2100, 60)], began: true))
-    #expect(rest.fingers.count == 1)
+    let out = b.process(frame(0, [0: (2100, 60)], began: true))
+    #expect(out.rest.fingers.count == 1 && out.pressed.isEmpty)
 }
 
 /// A finger resting on a button doesn't stop the other fingers' tap, or make the recognizer think
@@ -210,8 +211,7 @@ private struct Pad {
               frame(0.51, [0: (2100, 60), 1: (800, 700), 2: (1000, 700)]),
               frame(0.6, [0: (2100, 60)]),
               frame(0.8, [:])] {
-        let (rest, _) = b.process(f)
-        gestures += r.process(rest)
+        gestures += r.process(b.process(f).rest)
     }
     #expect(gestures == [.tap(fingers: 2)])
 }
@@ -225,18 +225,31 @@ private struct Pad {
 
 // MARK: - Session
 
-@Test func tabletButtonTypesItsShortcutAndFlashes() throws {
+@Test func tabletButtonHoldsItsShortcutAndFlashes() throws {
     var pad = Pad(settings(PadButton(label: "Flip", action: flip)))
     let at = pad.center(of: .button(flip))
     pad.touch(frame(0, [0: at], began: true))
     #expect(pad.layouts.last!.buttons[0].pressed)
+    #expect(pad.keys == [.press(flip)])
     pad.touch(frame(0.1, [:]))
-    #expect(pad.actions == [flip] && pad.gestures.isEmpty)
+    #expect(pad.keys == [.press(flip), .release(flip)] && pad.actions.isEmpty && pad.gestures.isEmpty)
     // Still lit after the finger lifted, until the flash ends.
     #expect(pad.shown.buttons[0].pressed)
     let ended = pad.session.endFlash(try #require(pad.flash))
     let after = try #require(ended)
     #expect(!after.buttons[0].pressed)
+}
+
+/// Buttons let go of in the same frame flash together, and stop together.
+@Test func buttonsLetGoTogetherFlashTogether() throws {
+    var pad = Pad(settings(PadButton(label: "Flip", action: flip), PadButton(label: "Brush", action: brush)))
+    pad.touch(frame(0, [0: pad.center(of: .button(flip)), 1: pad.center(of: .button(brush))], began: true))
+    pad.touch(frame(0.1, [:], canceled: true))
+    #expect(pad.shown.buttons.allSatisfy { $0.pressed })
+    let flash = try #require(pad.flash)
+    let ended = pad.session.endFlash(flash)
+    let after = try #require(ended)
+    #expect(after.buttons.allSatisfy { !$0.pressed })
 }
 
 /// Each flash ends on its own timer: an earlier button's can't cut a later one short.
@@ -263,11 +276,11 @@ func sideButtonHoldsItsAction(action: PadAction) {
     var pad = Pad(s)
     pad.feed(hover(0))
     pad.feed(hover(0.1, button: true))
-    #expect(pad.side == [.press(action)])
+    #expect(pad.keys == [.press(action)])
     pad.feed(hover(0.2, x: 1005, button: true))
-    #expect(pad.side == [.press(action)])
+    #expect(pad.keys == [.press(action)])
     pad.feed(hover(0.3, x: 1005))
-    #expect(pad.side == [.press(action), .release(action)])
+    #expect(pad.keys == [.press(action), .release(action)])
     #expect(pad.actions.isEmpty)
 }
 
@@ -280,7 +293,7 @@ func sideButtonHoldsItsAction(action: PadAction) {
     s.penButton = .click(.right)
     pad.feed(.settings(s))
     pad.feed(hover(0.1))
-    #expect(pad.side == [.press(brush), .release(brush)])
+    #expect(pad.keys == [.press(brush), .release(brush)])
 }
 
 /// Nothing stays held when the tablet goes away or the pen leaves with the button down.
@@ -288,13 +301,13 @@ func sideButtonHoldsItsAction(action: PadAction) {
     var pad = Pad()
     pad.feed(hover(0, button: true))
     pad.feed(.connected(false))
-    #expect(pad.side == [.press(.click(.right)), .release(.click(.right))])
+    #expect(pad.keys == [.press(.click(.right)), .release(.click(.right))])
 
     pad = Pad()
     pad.feed(hover(0, button: true))
     pad.feed(.tablet(.pen(PenSample(time: 0.1, action: .hoverExit, position: Point(x: 1000, y: 700), sideButton: true))))
     pad.take(pad.session.confirmLeave(try #require(pad.session.tracker.pendingLeave)))
-    #expect(pad.side == [.press(.click(.right)), .release(.click(.right))])
+    #expect(pad.keys == [.press(.click(.right)), .release(.click(.right))])
 }
 
 @Test func modifiersAloneAreModifierOnly() {
@@ -350,7 +363,15 @@ func sideButtonHoldsItsAction(action: PadAction) {
     let at = pad.center(of: .button(flip))
     pad.touch(frame(0, [0: at]))
     pad.touch(frame(0.1, [:]))
-    #expect(pad.actions.isEmpty)
+    #expect(pad.keys.isEmpty)
+}
+
+/// Nothing stays held down when the tablet goes away under a finger on a button.
+@Test func losingTheTabletLetsGoOfHeldButtons() {
+    var pad = Pad(settings(PadButton(label: "Flip", action: flip)))
+    pad.touch(frame(0, [0: pad.center(of: .button(flip))], began: true))
+    pad.feed(.connected(false))
+    #expect(pad.keys == [.press(flip), .release(flip)])
 }
 
 @Test func adjustingMovesTheAreaAndDoneSavesIt() {
@@ -408,7 +429,7 @@ func sideButtonHoldsItsAction(action: PadAction) {
     pad.touch(frame(0, [0: at], began: true))
     pad.feed(.adjusting(true))
     pad.touch(frame(0.1, [:]))
-    #expect(pad.actions.isEmpty && pad.session.adjusting)
+    #expect(pad.keys == [.press(flip), .release(flip)] && pad.session.adjusting)
 }
 
 @Test func resetGoesBackToTheDefault() {
@@ -450,7 +471,7 @@ func sideButtonHoldsItsAction(action: PadAction) {
     var actions: [PadAction] = []
     var adjusted = false
     for line in lines {
-        actions += session.handle(try #require(SessionLog.event(line))).actions
+        actions += session.handle(try #require(SessionLog.event(line))).pressed
         adjusted = adjusted || session.adjusting
     }
     #expect(session.pad.settings.buttons.map(\.label) == ["Flip"])

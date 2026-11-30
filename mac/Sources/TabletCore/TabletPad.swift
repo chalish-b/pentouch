@@ -20,7 +20,7 @@ public struct TabletPad {
     /// gesture, or two resting fingers into an undo. Nil while no finger is down.
     private var fingersGoTo: FingersGoTo?
     private enum FingersGoTo { case gestures, editor, nowhere }
-    /// Buttons that just fired, lit up for a moment after the finger lifted, since the finger hid
+    /// Buttons just let go of, lit up for a moment after the finger lifted, since the finger hid
     /// them while it was down: by button, the flash that lit it. Each flash is numbered, so ending
     /// one can't end a later one early.
     private var flashing: [Int: Int] = [:]
@@ -32,12 +32,13 @@ public struct TabletPad {
     }
 
     public struct TouchResult: Equatable, Sendable {
-        /// To do, in order.
-        public var actions: [PadAction] = []
+        /// Held down by a finger on its button, until it's `released`.
+        public var pressed: [PadAction] = []
+        public var released: [PadAction] = []
         /// The fingers left for the gesture recognizer, if they go to it.
         public var gestures: TouchFrame?
         public var layout: PadLayout?
-        /// A button fired and lit up: call `endFlash(_:)` with this a moment later.
+        /// A button was let go of and lit up: call `endFlash(_:)` with this a moment later.
         public var flash: Int?
     }
 
@@ -49,8 +50,11 @@ public struct TabletPad {
     private var geometry: PadGeometry? { hello.flatMap { PadGeometry(tablet: $0, display: display) } }
 
     /// A new connection: nothing about the last one's touches, adjusting or layout carries over.
-    public mutating func connect() {
+    /// Returns what fingers on buttons held down, to let go of.
+    public mutating func connect() -> [PadAction] {
+        let held = buttons.held
         self = TabletPad(settings: settings, display: display)
+        return held
     }
 
     public mutating func setHello(_ hello: TabletHello) -> PadLayout? {
@@ -87,14 +91,20 @@ public struct TabletPad {
 
     public mutating func touch(_ frame: TouchFrame) -> TouchResult {
         var result = TouchResult()
-        let (rest, fired) = buttons.process(frame)
-        for (button, action) in fired {
+        let touched = buttons.process(frame)
+        let rest = touched.rest
+        result.pressed = touched.pressed
+        result.released = touched.released
+        // Buttons let go of together flash together, on one timer.
+        let lit = touched.lifted.filter { if case .button = shown?.buttons[$0].action { true } else { false } }
+        if !lit.isEmpty {
+            flashCount += 1
+            for button in lit { flashing[button] = flashCount }
+            result.flash = flashCount
+        }
+        for action in touched.fired {
             switch action {
-            case .button(let action):
-                if let action { result.actions.append(action) }
-                flashCount += 1
-                flashing[button] = flashCount
-                result.flash = flashCount
+            case .button: break
             case .done:
                 result.layout = finishAdjusting() ?? result.layout
             case .reset:

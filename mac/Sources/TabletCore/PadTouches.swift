@@ -1,10 +1,9 @@
 import Foundation
 
 /// Splits the fingers between the tablet's buttons and everything else. A finger that lands on a
-/// button belongs to it until it lifts: it holds the button pressed, and gestures never see it. The
-/// button fires when the finger lifts on it, so a palm that Android withdraws after it lands never
-/// fires one. Buttons work while the pen is in range, unlike gestures: the row is far from the
-/// drawing hand's palm.
+/// button belongs to it until it lifts, and gestures never see it. A button works like a key: what
+/// it's bound to goes down as the finger lands and comes up as it lifts. Done and Reset act when the
+/// finger lifts on them, as buttons on a screen do.
 public struct ButtonTouches {
     /// Where each button is pressed, and what it does.
     private struct Target: Equatable {
@@ -18,6 +17,9 @@ public struct ButtonTouches {
     private struct Press {
         var button: Int?
         var position: Point
+        /// What the finger holds down, from when it landed until it lifts, even if the buttons
+        /// change meanwhile.
+        var held: PadAction?
     }
     /// By finger id.
     private var presses: [Int: Press] = [:]
@@ -29,8 +31,9 @@ public struct ButtonTouches {
 
     public init() {}
 
-    /// A different set of buttons. Fingers already on a button keep it from becoming a gesture, but
-    /// can no longer fire it, even if a button with another action now sits in the same place.
+    /// A different set of buttons. Fingers already on a button keep it from becoming a gesture, and
+    /// keep holding what they pressed, but no longer belong to a button, even if one with another
+    /// action now sits in the same place.
     public mutating func setButtons(_ buttons: [PadLayout.Button]) {
         let targets = buttons.map { Target(action: $0.action, rect: $0.target, active: $0.active) }
         guard targets != self.targets else { return }
@@ -45,17 +48,37 @@ public struct ButtonTouches {
         })
     }
 
-    /// Takes the button fingers out of the frame. Returns the frame without them, for the
-    /// gestures, and the buttons that fired, by index, with what they do. Only a touch session seen
-    /// from its start can press one: a finger already down when the tablet connected never fires.
-    public mutating func process(_ frame: TouchFrame) -> (rest: TouchFrame, fired: [(button: Int, action: PadLayout.Action)]) {
+    /// What the fingers on buttons hold down.
+    public var held: [PadAction] { presses.values.compactMap(\.held) }
+
+    public struct Result {
+        /// The frame without the button fingers, for the gestures.
+        public var rest: TouchFrame
+        /// Pressed as a finger landed on its button, and held down until it's `released`.
+        public var pressed: [PadAction] = []
+        public var released: [PadAction] = []
+        /// Buttons whose finger lifted, by index.
+        public var lifted: [Int] = []
+        /// Done and Reset, lifted on, with the tablet not withdrawing the touch.
+        public var fired: [PadLayout.Action] = []
+    }
+
+    /// Takes the button fingers out of the frame. Only a touch session seen from its start can
+    /// press a button: a finger already down when the tablet connected never does.
+    public mutating func process(_ frame: TouchFrame) -> Result {
         if frame.watchedFromStart { watched = true }
+        var result = Result(rest: frame)
         var rest: [Finger] = []
         let present = Set(frame.fingers.map(\.id))
-        var fired: [Int] = []
-        for (id, press) in presses where !present.contains(id) {
-            // Lifted: it fires if it came up on its button, and the tablet didn't withdraw it.
-            if let button = press.button, !frame.canceled, targets[button].rect.contains(press.position) { fired.append(button) }
+        for (id, press) in presses.sorted(by: { $0.key < $1.key }) where !present.contains(id) {
+            if let held = press.held { result.released.append(held) }
+            if let button = press.button {
+                result.lifted.append(button)
+                if case .button = targets[button].action {
+                } else if !frame.canceled, targets[button].rect.contains(press.position) {
+                    result.fired.append(targets[button].action)
+                }
+            }
             presses[id] = nil
         }
         for finger in frame.fingers {
@@ -63,15 +86,20 @@ public struct ButtonTouches {
                 if let p = finger.position { presses[finger.id]!.position = p }
             } else if watched, !down.contains(finger.id), let p = finger.position,
                       let i = targets.firstIndex(where: { $0.active && $0.rect.contains(p) }) {
-                presses[finger.id] = Press(button: i, position: p)
+                var press = Press(button: i, position: p)
+                if case .button(let action?) = targets[i].action {
+                    press.held = action
+                    result.pressed.append(action)
+                }
+                presses[finger.id] = press
             } else {
                 rest.append(finger)
             }
         }
         down = present
-        let out = TouchFrame(time: frame.time, fingers: rest, watchedFromStart: watched, canceled: frame.canceled)
+        result.rest = TouchFrame(time: frame.time, fingers: rest, watchedFromStart: watched, canceled: frame.canceled)
         if frame.fingers.isEmpty { watched = false }
-        return (out, fired.sorted().map { ($0, targets[$0].action) })
+        return result
     }
 }
 

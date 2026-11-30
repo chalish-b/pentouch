@@ -122,6 +122,8 @@ final class InputPipeline: @unchecked Sendable {
             connection?.rawClient = session.recognizer.config.rawMotion ? clients.claimant : nil
         }
         out.actions.forEach(actions.post)
+        out.released.forEach(release)
+        out.pressed.forEach(press)
         perform(out)
         out.gestures.forEach(post)
         if let layout = out.layout { connection?.link.send(Wire.layout(layout)) }
@@ -145,17 +147,27 @@ final class InputPipeline: @unchecked Sendable {
     private func perform(_ out: TabletSession.Output) {
         for e in out.pen {
             pen.post(e)
-            switch (e.kind, e.kind == .buttonUp ? out.release : out.press) {
-            case (.buttonUp, .shortcut(let shortcut)?):
-                actions.release(shortcut)
-                pen.modifiers = []
-            case (.buttonUp, .click(let button)?): pen.release(button)
-            case (.buttonDown, .shortcut(let shortcut)?):
-                actions.press(shortcut)
-                pen.modifiers = ActionPoster.flags(shortcut.modifiers)
-            case (.buttonDown, .click(let button)?): pen.press(button)
-            default: break
-            }
+            if e.kind == .buttonUp, let action = out.sideReleased { release(action) }
+            if e.kind == .buttonDown, let action = out.sidePressed { press(action) }
+        }
+    }
+
+    /// Holds a binding down, as a key: a shortcut on the keyboard, a mouse button where the pen is.
+    private func press(_ action: PadAction) {
+        switch action {
+        case .shortcut(let shortcut):
+            actions.press(shortcut)
+            pen.modifiers = actions.held
+        case .click(let button): pen.press(button)
+        }
+    }
+
+    private func release(_ action: PadAction) {
+        switch action {
+        case .shortcut(let shortcut):
+            actions.release(shortcut)
+            pen.modifiers = actions.held
+        case .click(let button): pen.release(button)
         }
     }
 
