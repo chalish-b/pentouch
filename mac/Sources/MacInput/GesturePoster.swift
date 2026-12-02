@@ -9,11 +9,16 @@ public final class GesturePoster {
     public var zoomScale = 1.0
     public var rotateScale = 1.0
     private var scrollRemainder = (x: 0.0, y: 0.0)
+    /// For the event being posted.
+    private var flags: CGEventFlags = []
 
     public init() {}
 
-    /// `screen` turns a pan in the gesture's pixels into screen points.
-    public func post(_ gesture: Gesture, screen: (_ dx: Double, _ dy: Double) -> (x: Double, y: Double)) {
+    /// `screen` turns a pan in the gesture's pixels into screen points. `modifiers` are the ones
+    /// bindings hold, added to the event's own as a held key would be.
+    public func post(_ gesture: Gesture, modifiers: Shortcut.Modifiers = [],
+                     screen: (_ dx: Double, _ dy: Double) -> (x: Double, y: Double)) {
+        flags = CGEventFlags(modifiers)
         switch gesture {
         // Trackpad events can't carry these: they only go to apps that ask for raw gestures.
         case .transformBegan, .transform, .transformEnded: break
@@ -48,8 +53,10 @@ public final class GesturePoster {
         guard wx != 0 || wy != 0 else { return }
         scrollRemainder.x -= wx
         scrollRemainder.y -= wy
-        CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(wy), wheel2: Int32(wx), wheel3: 0)?
-            .post(tap: .cghidEventTap)
+        guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(wy), wheel2: Int32(wx), wheel3: 0)
+        else { return }
+        event.flags.formUnion(flags)
+        event.post(tap: .cghidEventTap)
     }
 
     // Trackpad gestures have no public API. These are the private CGEvent fields macOS itself uses
@@ -73,6 +80,7 @@ public final class GesturePoster {
         event.setIntegerValueField(fieldPhase, value: phase)
         if type == hidZoom { event.setDoubleValueField(fieldZoom, value: zoom) }
         if type == hidRotate { event.setDoubleValueField(fieldRotate, value: rotate) }
+        event.flags.formUnion(flags)
         event.post(tap: .cghidEventTap)
     }
 }

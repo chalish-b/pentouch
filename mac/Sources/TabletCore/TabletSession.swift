@@ -3,8 +3,8 @@ import Foundation
 /// Everything the Mac decides from what happens: the tablet's samples, and the settings, display,
 /// connection and area adjusting on the Mac side. It runs the buttons and the area (`TabletPad`),
 /// the gestures (`GestureRecognizer`) and the pen (`PenTracker`) together, resolves what the tip,
-/// the side button, the tablet's buttons and the taps are bound to, presses it (keys as keys, mouse
-/// buttons through `Pointer`), and returns what to post; its owner posts it. A recording is a list
+/// the side button, the tablet's buttons and the taps are bound to, presses it (keys through
+/// `Keyboard`, mouse buttons through `Pointer`), and returns what to post; its owner posts it. A recording is a list
 /// of its events (see `SessionLog`), so a recording replays through the same code the app runs.
 public struct TabletSession {
     /// Something that happened, from the tablet or on the Mac side.
@@ -25,6 +25,7 @@ public struct TabletSession {
     public private(set) var recognizer = GestureRecognizer()
     public private(set) var tracker = PenTracker()
     public private(set) var pointer = Pointer()
+    public private(set) var keyboard = Keyboard()
     /// Clicks of a button within this long count as a double click. Read when the tablet says hello.
     public var clickInterval = 0.5
     /// Whether an app claims the gestures, as of the last `.claimed`.
@@ -40,7 +41,7 @@ public struct TabletSession {
 
     /// Something to post: a key going down or up, or a mouse event.
     public enum Input: Equatable, Sendable {
-        case key(Shortcut, down: Bool)
+        case key(KeyEvent)
         case pointer(PointerEvent)
     }
 
@@ -125,6 +126,7 @@ public struct TabletSession {
             recognizer = GestureRecognizer()
             tracker = PenTracker()
             pointer = Pointer()
+            keyboard = Keyboard()
         }
         if wasAdjusting && !adjusting, case .connected = event {
             // Lost mid-way: nothing to save.
@@ -166,9 +168,9 @@ public struct TabletSession {
             }
             var button: PointerEvent.Button?
             if case .click(let b) = pressed { button = b }
-            if let moved = pointer.follow(e, pressing: button, releasing: released != nil) {
-                out.input.append(.pointer(moved))
-            }
+            var releasing = false
+            if case .click(let b) = released { releasing = pointer.releaseEnds(b) }
+            emit(pointer.follow(e, pressing: button, releasing: releasing), &out)
             if let pressed, button == nil { press(pressed, at: e.time, &out) }
             if let released { release(released, tap: !e.canceled, &out) }
         }
@@ -177,16 +179,23 @@ public struct TabletSession {
     /// Holds a binding down, as a key: a shortcut on the keyboard, a mouse button where the pen is.
     private mutating func press(_ action: PadAction, at time: Double, _ out: inout Output) {
         switch action {
-        case .shortcut(let shortcut): out.input.append(.key(shortcut, down: true))
-        case .click(let button): out.input.append(.pointer(pointer.press(button, at: time)))
+        case .shortcut(let shortcut): out.input += keyboard.press(shortcut).map(Input.key)
+        case .click(let button): emit(pointer.press(button, at: time), &out)
         }
     }
 
     private mutating func release(_ action: PadAction, tap: Bool = true, _ out: inout Output) {
         switch action {
-        case .shortcut(let shortcut): out.input.append(.key(shortcut, down: false))
-        case .click(let button): out.input.append(.pointer(pointer.release(button, tap: tap)))
+        case .shortcut(let shortcut): out.input += keyboard.release(shortcut).map(Input.key)
+        case .click(let button): emit(pointer.release(button, tap: tap), &out)
         }
+    }
+
+    /// A mouse event, with the modifiers held as it goes out.
+    private func emit(_ event: PointerEvent?, _ out: inout Output) {
+        guard var event else { return }
+        event.modifiers = keyboard.modifiers
+        out.input.append(.pointer(event))
     }
 
     public mutating func endFlash(_ flash: Int) -> PadLayout? {

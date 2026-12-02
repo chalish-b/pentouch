@@ -123,7 +123,8 @@ if !settings.dryRun && !AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionProm
 }
 
 let rotation = RotationWatcher()
-let actions = ActionPoster()
+let keys = KeyPoster()
+var keyboard = Keyboard()
 /// This tool has no settings: taps are always undo and redo.
 let taps: [Int: Shortcut] = [2: .undo, 3: .redo]
 let poster: GesturePoster? = settings.dryRun ? nil : {
@@ -136,8 +137,7 @@ var log = GestureLog()
 
 @MainActor func handle(_ gesture: Gesture) {
     if poster != nil, case .tap(let fingers) = gesture, let shortcut = taps[fingers] {
-        actions.press(shortcut)
-        actions.release(shortcut)
+        for e in keyboard.press(shortcut) + keyboard.release(shortcut) { keys.post(e) }
     }
     poster?.post(gesture) { dx, dy in
         let d = screenDelta(dx, dy, rotation: rotation.current)

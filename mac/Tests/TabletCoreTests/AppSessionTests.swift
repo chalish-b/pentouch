@@ -16,7 +16,7 @@ import Testing
 /// to a 2560×1440 display with the default settings.
 struct AppSessionTests {
     var gestures: [(time: Double, gesture: Gesture)] = []
-    /// Shortcuts pressed.
+    /// Shortcuts pressed, by their key going down.
     var actions: [(time: Double, shortcut: Shortcut)] = []
     var pointer: [(time: Double, event: PointerEvent)] = []
     var session = TabletSession(display: Rect(x: 0, y: 0, width: 2560, height: 1440))
@@ -35,7 +35,8 @@ struct AppSessionTests {
             gestures += out.gestures.map { (time, $0) }
             for input in out.input {
                 switch input {
-                case .key(let shortcut, down: true): actions.append((time, shortcut))
+                case .key(let e) where e.down && !e.isModifier:
+                    actions.append((time, Shortcut(keyCode: e.keyCode, modifiers: e.modifiers, key: "Z")))
                 case .key: break
                 case .pointer(let e): pointer.append((time, e))
                 }
@@ -436,9 +437,10 @@ private struct PenSession {
     #expect(out.filter { $0.kind == .down(.left) }.map(\.clicks) == [1, 1])
 }
 
-/// The tip and the side button both on Left Click each press it and let go of it, and it stays down
-/// while either holds it.
-@Test func twoInputsOnOneButtonEachPressIt() {
+/// The tip and the side button both on Left Click hold one button, as a real one: it goes down
+/// with the first, stays down through the side button's press and release mid-stroke, and comes up
+/// with the last.
+@Test func twoInputsOnOneButtonHoldItLikeOne() {
     var s = PadSettings()
     s.penButton = .click(.left)
     var p = PenSession(s)
@@ -447,9 +449,87 @@ private struct PenSession {
     out += p.pen(sample(0.2, .move, pressure: 0.5))
     out += p.pen(sample(0.3, .move, x: 1200, pressure: 0.5))
     out += p.pen(sample(0.4, .up, x: 1200))
-    #expect(out.map(\.kind) == [.enterProximity, .down(.left), .down(.left), .up(.left), .drag(.left), .up(.left)])
-    #expect(out.filter { $0.kind == .down(.left) }.map(\.clicks) == [1, 1])
+    #expect(out.map(\.kind) == [.enterProximity, .down(.left), .drag(.left), .drag(.left), .drag(.left), .up(.left)])
     #expect(out.last?.buttons == [])
+}
+
+/// One button handed between the tip and the side button in one sample stays down: no release
+/// and press, which would make a double click.
+@Test func handingAButtonOverKeepsItDown() {
+    var s = PadSettings()
+    s.penButton = .click(.left)
+    var p = PenSession(s)
+    var out = p.pen(sample(0, .hoverMove, button: true))
+    out += p.pen(sample(0.1, .down, pressure: 0.5))
+    out += p.pen(sample(0.2, .up, button: true))
+    out += p.pen(sample(0.3, .hoverMove))
+    #expect(out.filter { if case .down = $0.kind { true } else { false } }.count == 1)
+    #expect(out.filter { if case .up = $0.kind { true } else { false } }.count == 1)
+    #expect(out.last?.kind == .up(.left))
+}
+
+/// A modifier on the side button is down before the tip clicks, when both go down in one sample.
+@Test func sideButtonModifierComesBeforeTheTipsClick() {
+    var s = PadSettings()
+    s.penButton = .shortcut(Shortcut(keyCode: 0x37, modifiers: [.command], key: ""))
+    var p = PenSession(s)
+    _ = p.pen(sample(0, .hoverMove))
+    let out = p.session.handle(.tablet(.pen(sample(0.1, .down, pressure: 0.5, button: true)))).input
+    #expect(out.count == 3)
+    if case .key(let cmd) = out[1], case .pointer(let click) = out[2] {
+        #expect(cmd.keyCode == 0x37 && cmd.down && click.kind == .down(.left) && click.modifiers == [.command])
+    } else {
+        Issue.record("expected a move, Cmd down, then the click: \(out)")
+    }
+}
+
+/// Lifting the tip in place while the side button still holds the click still tells apps the
+/// pressure is gone.
+@Test func liftUnderAHeldButtonStillMoves() {
+    var s = PadSettings()
+    s.penButton = .click(.left)
+    var p = PenSession(s)
+    _ = p.pen(sample(0, .down, pressure: 0.5, button: true))
+    let lift = p.pen(sample(0.1, .up, button: true))
+    #expect(lift.map(\.kind) == [.drag(.left)] && lift.first?.pen?.pressure == 0)
+}
+
+/// Mouse events carry the modifiers bindings hold, as a mouse's do with keys held.
+@Test func mouseEventsCarryHeldModifiers() {
+    var s = PadSettings()
+    s.penButton = .shortcut(Shortcut(keyCode: 0x37, modifiers: [.command], key: ""))
+    var p = PenSession(s)
+    _ = p.pen(sample(0, .hoverMove, button: true))
+    let drawn = p.pen(sample(0.1, .down, pressure: 0.5, button: true)) + p.pen(sample(0.2, .move, x: 1200, pressure: 0.5, button: true))
+    #expect(drawn.map(\.kind) == [.down(.left), .drag(.left)])
+    #expect(drawn.allSatisfy { $0.modifiers == [.command] })
+    _ = p.pen(sample(0.3, .move, x: 1200, pressure: 0.5))
+    #expect(p.pen(sample(0.4, .move, x: 1210, pressure: 0.5)).allSatisfy { $0.modifiers.isEmpty })
+}
+
+// MARK: - Keyboard
+
+/// Two bindings sharing Shift: the one still held keeps it down.
+@Test func sharedModifierStaysDownUntilTheLastLetsGo() {
+    var k = Keyboard()
+    let shift = Shortcut(keyCode: 0x38, modifiers: [.shift], key: "")
+    #expect(k.press(shift).map(\.keyCode) == [0x38])
+    let redo = k.press(.redo) + k.release(.redo)
+    #expect(redo.map(\.keyCode) == [0x37, 0x06, 0x06, 0x37])
+    #expect(redo.map(\.down) == [true, true, false, false])
+    #expect(redo[1].modifiers == [.command, .shift] && k.modifiers == [.shift])
+    #expect(k.release(shift).map(\.keyCode) == [0x38] && k.modifiers.isEmpty)
+}
+
+/// The same shortcut held twice does it twice, and stays down until the last lets go.
+@Test func sameShortcutTwiceIsOneKey() {
+    var k = Keyboard()
+    #expect(k.press(.undo).count == 2)
+    #expect(k.press(.undo).map(\.keyCode) == [0x06])
+    #expect(k.press(.undo).map(\.keyCode) == [0x06] && k.release(.undo).isEmpty)
+    #expect(k.release(.undo).isEmpty)
+    #expect(k.release(.undo).map(\.keyCode) == [0x06, 0x37])
+    #expect(k.release(.undo).isEmpty)
 }
 
 // MARK: - Raw motion

@@ -19,7 +19,7 @@ final class InputPipeline: @unchecked Sendable {
     private var session = TabletSession()
     private var connection: Connection?
     private var connectionCount = 0
-    private let actions = ActionPoster()
+    private let keys = KeyPoster()
     private let gestures = GesturePoster()
     private let pointer = PointerPoster()
     private lazy var clients = GestureClients(queue: queue)
@@ -143,11 +143,9 @@ final class InputPipeline: @unchecked Sendable {
     private func perform(_ out: TabletSession.Output) {
         for input in out.input {
             switch input {
-            case .key(let shortcut, down: true): actions.press(shortcut)
-            case .key(let shortcut, down: false): actions.release(shortcut)
+            case .key(let e): keys.post(e)
             case .pointer(let e): pointer.post(e)
             }
-            pointer.modifiers = actions.held
         }
     }
 
@@ -165,7 +163,7 @@ final class InputPipeline: @unchecked Sendable {
         default:
             // Pan so the content follows the fingers.
             let scale = session.tracker.mapping?.scale ?? 1
-            gestures.post(gesture) { dx, dy in (dx * scale, dy * scale) }
+            gestures.post(gesture, modifiers: session.keyboard.modifiers) { dx, dy in (dx * scale, dy * scale) }
         }
     }
 }

@@ -66,6 +66,19 @@ private struct Pad {
 
 enum Key: Equatable {
     case press(PadAction), release(PadAction)
+
+    /// Shortcuts compare by their keys, not by the name they were recorded with.
+    static func == (a: Key, b: Key) -> Bool {
+        switch (a, b) {
+        case let (.press(x), .press(y)), let (.release(x), .release(y)): same(x, y)
+        default: false
+        }
+    }
+
+    private static func same(_ a: PadAction, _ b: PadAction) -> Bool {
+        if case .shortcut(let x) = a, case .shortcut(let y) = b { return x.keyCode == y.keyCode && x.modifiers == y.modifiers }
+        return a == b
+    }
 }
 
 func pointerEvents(_ input: [TabletSession.Input]) -> [PointerEvent] {
@@ -76,8 +89,10 @@ func pointerEvents(_ input: [TabletSession.Input]) -> [PointerEvent] {
 func pressesAndReleases(_ input: [TabletSession.Input]) -> [Key] {
     input.compactMap {
         switch $0 {
-        case .key(let shortcut, down: true): .press(.shortcut(shortcut))
-        case .key(let shortcut, down: false): .release(.shortcut(shortcut))
+        case .key(let e) where e.isModifier: nil
+        case .key(let e):
+            e.down ? .press(.shortcut(Shortcut(keyCode: e.keyCode, modifiers: e.modifiers, key: "")))
+                : .release(.shortcut(Shortcut(keyCode: e.keyCode, modifiers: e.modifiers, key: "")))
         case .pointer(let e):
             switch e.kind {
             case .down(let button): .press(.click(button))
@@ -297,6 +312,25 @@ func sideButtonHoldsItsAction(action: PadAction) {
     #expect(pad.keys == [.press(action)])
     pad.feed(hover(0.3, x: 1005))
     #expect(pad.keys == [.press(action), .release(action)])
+}
+
+/// A shortcut held by a tablet button stays down while a tap presses and lets go of the same one,
+/// as a key held on a keyboard does.
+@Test(arguments: [PadAction.shortcut(.undo), .shortcut(.redo)])
+func sharedShortcutStaysDownUntilTheLastLetsGo(tap: PadAction) {
+    var s = settings(PadButton(label: "Undo", action: .shortcut(.undo)))
+    s.taps[2] = tap
+    var pad = Pad(s)
+    let button = pad.center(of: .button(.shortcut(.undo)))
+    pad.touch(frame(0, [0: button], began: true))
+    pad.touch(frame(0.5, [0: button, 1: (800, 700)]))
+    pad.touch(frame(0.51, [0: button, 1: (800, 700), 2: (1000, 700)]))
+    pad.touch(frame(0.6, [0: button]))
+    pad.touch(frame(0.8, [:]))
+    // The tap does its shortcut, but Z and Cmd stay down for the button until it lets go.
+    #expect(pad.keys == [.press(.shortcut(.undo)), .press(tap), .release(.shortcut(.undo))])
+    let k = pad.input.compactMap { if case .key(let e) = $0 { e } else { nil } }
+    #expect(k.filter { !$0.down }.map(\.keyCode) == (tap == .shortcut(.redo) ? [0x38, 0x06, 0x37] : [0x06, 0x37]))
 }
 
 /// Mouse buttons held by different inputs stay down on their own: letting go of one leaves the

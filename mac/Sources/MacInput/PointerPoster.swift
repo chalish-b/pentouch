@@ -7,9 +7,6 @@ import TabletCore
 /// a pen; everything else sees an ordinary mouse. With the pen away, a mouse button pressed by a
 /// binding goes out as a plain mouse event where the cursor is. What to post is all `Pointer`'s.
 public final class PointerPoster {
-    /// Modifiers held down by bindings: mouse events carry them, as a mouse's do while modifier
-    /// keys are held.
-    public var modifiers: CGEventFlags = []
     private let source = CGEventSource(stateID: .hidSystemState)
 
     public init() {}
@@ -67,7 +64,7 @@ public final class PointerPoster {
             event.setDoubleValueField(.tabletEventTiltY, value: pen.tiltY)
             event.setIntegerValueField(.tabletEventDeviceID, value: deviceID)
         }
-        event.flags.formUnion(modifiers)
+        event.flags.formUnion(CGEventFlags(e.modifiers))
         event.post(tap: .cghidEventTap)
     }
 

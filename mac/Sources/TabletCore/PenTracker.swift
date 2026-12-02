@@ -92,20 +92,25 @@ public struct PenTracker {
             out.append(event(.enterProximity))
         }
 
+        // Whatever went down in this sample before whatever came up, so a button the tip and the
+        // side button both hold stays down when one hands it to the other; the side button before
+        // the tip either way, so a modifier it holds is down before the tip clicks.
+        var downs: [PenEvent] = [], ups: [PenEvent] = []
         let buttonNow = sample.sideButton && sample.action != .cancel
         if buttonNow != button {
             button = buttonNow
             var e = event(buttonNow ? .buttonDown : .buttonUp)
             e.canceled = !buttonNow && sample.action == .cancel
-            out.append(e)
+            if buttonNow { downs.append(e) } else { ups.append(e) }
         }
         if touchingNow != touching {
             touching = touchingNow
             var e = event(touchingNow ? .touchDown : .touchUp)
             // Only a lift ends a contact as a lift: hovering with no lift before it means it was lost.
             e.canceled = !touchingNow && sample.action != .up
-            out.append(e)
+            if touchingNow { downs.append(e) } else { ups.append(e) }
         }
+        out += downs + ups
         if out.isEmpty || out.last?.kind == .enterProximity {
             out.append(event(.move))
         }
