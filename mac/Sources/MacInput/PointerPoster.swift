@@ -7,8 +7,6 @@ import TabletCore
 /// a pen; everything else sees an ordinary mouse. With the pen away, a mouse button pressed by a
 /// binding goes out as a plain mouse event where the cursor is. What to post is all `Pointer`'s.
 public final class PointerPoster {
-    /// Mouse events only: a key event posted through it would count as the Mac's own keyboard
-    /// (`ModifierKeys.macHolds`).
     private let source = CGEventSource(stateID: .hidSystemState)
 
     public init() {}
@@ -17,7 +15,7 @@ public final class PointerPoster {
         let location = e.location.map { CGPoint(x: $0.x, y: $0.y) } ?? CGEvent(source: nil)?.location ?? .zero
         switch e.kind {
         case .enterProximity, .leaveProximity:
-            postProximity(entering: e.kind == .enterProximity, at: location, eraser: e.pen?.eraser ?? false, modifiers: e.modifiers)
+            postProximity(entering: e.kind == .enterProximity, at: location, eraser: e.pen?.eraser ?? false)
         case .move: post(.mouseMoved, e, at: location, button: .left)
         case .drag(let button): post(Self.types(button).dragged, e, at: location, button: Self.button(button))
         case .down(let button): post(Self.types(button).down, e, at: location, button: Self.button(button))
@@ -66,11 +64,11 @@ public final class PointerPoster {
             event.setDoubleValueField(.tabletEventTiltY, value: pen.tiltY)
             event.setIntegerValueField(.tabletEventDeviceID, value: deviceID)
         }
-        event.stamp(e.modifiers)
+        event.flags.formUnion(CGEventFlags(e.modifiers))
         event.post(tap: .cghidEventTap)
     }
 
-    private func postProximity(entering: Bool, at location: CGPoint, eraser: Bool, modifiers: Shortcut.Modifiers) {
+    private func postProximity(entering: Bool, at location: CGPoint, eraser: Bool) {
         guard let event = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: location, mouseButton: .left)
         else { return }
         event.type = .tabletProximity
@@ -79,7 +77,6 @@ public final class PointerPoster {
         event.setIntegerValueField(.tabletProximityEventCapabilityMask, value: capabilities)
         event.setIntegerValueField(.tabletProximityEventPointerType, value: eraser ? 3 : 1)  // NX_TABLET_POINTER_ERASER / PEN
         event.setIntegerValueField(.tabletProximityEventEnterProximity, value: entering ? 1 : 0)
-        event.stamp(modifiers)
         event.post(tap: .cghidEventTap)
     }
 }

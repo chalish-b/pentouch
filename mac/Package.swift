@@ -29,10 +29,6 @@ let package = Package(
             dependencies: ["TabletCore"],
             resources: [.copy("Fixtures")]
         ),
-        .testTarget(
-            name: "MacInputTests",
-            dependencies: ["MacInput"]
-        ),
     ],
     swiftLanguageModes: [.v6]
 )

@@ -2,7 +2,7 @@
 
 Turns an Android tablet with a pen (tested on a Samsung tablet with an S Pen) into a screenless drawing tablet for the Mac, over USB. The pen arrives as a real tablet pen, with pressure, tilt, hover and the side button, mapped onto a Mac display. Finger gestures on the tablet work like a trackpad: two-finger tap to undo, three-finger tap to redo, and two-finger pan, pinch and twist.
 
-In Settings, the two-, three- and four-finger taps, the side button, and a row of buttons along the tablet's top edge (starting in the top-right corner, tapped with a finger) can each press a shortcut, modifier keys on their own, or a mouse button. Tablet buttons and the side button work like keys: they hold it down for as long as they're held, and their modifiers work together with the Mac keyboard's, as two keyboards' do. Finger taps press it and let go at once. Clicking with the pen's tip can be switched off, so the pen only moves the pointer and clicks come from elsewhere, like the keyboard in a rhythm game. The drawing area can be made smaller and moved: Adjust Drawing Area in the menu lets you drag and pinch it on the tablet itself.
+In Settings, the two-, three- and four-finger taps, the side button, and a row of buttons along the tablet's top edge (starting in the top-right corner, tapped with a finger) can each press a shortcut, modifier keys on their own, or a mouse button. Tablet buttons and the side button work like keys: they hold it down for as long as they're held. Finger taps press it and let go at once. Clicking with the pen's tip can be switched off, so the pen only moves the pointer and clicks come from elsewhere, like the keyboard in a rhythm game. The drawing area can be made smaller and moved: Adjust Drawing Area in the menu lets you drag and pinch it on the tablet itself.
 
 All of that belongs to a profile, so different apps can have their own taps, buttons, pen settings and drawing area. Switch profiles from the menu or the top of Settings. A new profile starts as a copy of the one in use.
 
@@ -15,7 +15,7 @@ It's one menu bar app on the Mac. Opening it turns everything on: it waits for t
 - `android/`: the tablet app. A black fullscreen surface that streams every pen and finger sample to the Mac and draws what the Mac tells it to: the outline of the area that maps onto the display, and the buttons. It makes no decisions.
 - `mac/`: a Swift package.
   - `TabletCore`: the wire protocol, gesture recognition, pen mapping, the settings, the tablet's layout, buttons and area adjusting, and what every binding presses (keys, and mouse buttons through `Pointer`), tied together by `TabletSession`. No macOS input, so it's tested by replaying recorded sessions from `Tests/TabletCoreTests/Fixtures`.
-  - `MacInput`: posts gestures, keys and pointer events as macOS input, as they're given, and joins the modifiers held on the Mac's keyboard with the bindings', both ways (`Modifiers.swift`).
+  - `MacInput`: posts gestures, keys and pointer events as macOS input, as they're given.
   - `TabletBridge`: the menu bar app.
   - `tablet-gestures`: the finger gestures alone, read with `getevent` over adb, for use beside VirtualTablet (`tablet-draw.sh`).
 - `krita/`: a Krita plugin that takes two-finger gestures as raw motion while Krita is the active app, and pans, zooms and rotates the active canvas at once, keeping the image under the fingers.
