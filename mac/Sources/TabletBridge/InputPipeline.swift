@@ -22,6 +22,8 @@ final class InputPipeline: @unchecked Sendable {
     private let keys = KeyPoster()
     private let gestures = GesturePoster()
     private let pointer = PointerPoster()
+    /// Adds the modifiers bindings hold to the Mac's own input.
+    private let modifiers = ModifierTap()
     private lazy var clients = GestureClients(queue: queue)
     /// Adjusting the area started, or ended: with Done, which saves the area, or with the tablet
     /// going away, which doesn't.
@@ -95,6 +97,7 @@ final class InputPipeline: @unchecked Sendable {
         dispatchPrecondition(condition: .onQueue(queue))
         connectionCount += 1
         connection = Connection(id: connectionCount, link: link)
+        modifiers.prepare()
         feed(.connected(true))
     }
 
@@ -104,6 +107,7 @@ final class InputPipeline: @unchecked Sendable {
         guard connection != nil else { return }
         feed(.connected(false))
         connection = nil
+        modifiers.stop()
     }
 
     func handle(_ message: TabletMessage) {
@@ -152,8 +156,10 @@ final class InputPipeline: @unchecked Sendable {
         }
     }
 
-    /// Posts the keys and mouse events, in order.
+    /// Posts the keys and mouse events, in order, with what bindings now hold added to the Mac's
+    /// own input.
     private func perform(_ out: TabletSession.Output) {
+        modifiers.hold(session.keyboard.modifiers)
         for input in out.input {
             switch input {
             case .key(let e): keys.post(e)

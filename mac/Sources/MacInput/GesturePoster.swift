@@ -9,16 +9,13 @@ public final class GesturePoster {
     public var zoomScale = 1.0
     public var rotateScale = 1.0
     private var scrollRemainder = (x: 0.0, y: 0.0)
-    /// For the event being posted.
-    private var flags: CGEventFlags = []
 
     public init() {}
 
     /// `screen` turns a pan in the gesture's pixels into screen points. `modifiers` are the ones
-    /// bindings hold, added to the event's own as a held key would be.
+    /// bindings hold; the ones held on the Mac's keyboard are added (`stamp`).
     public func post(_ gesture: Gesture, modifiers: Shortcut.Modifiers = [],
                      screen: (_ dx: Double, _ dy: Double) -> (x: Double, y: Double)) {
-        flags = CGEventFlags(modifiers)
         switch gesture {
         // Trackpad events can't carry these: they only go to apps that ask for raw gestures.
         case .transformBegan, .transform, .transformEnded: break
@@ -29,16 +26,16 @@ public final class GesturePoster {
             scrollRemainder = (0, 0)
         case .pan(let dx, let dy):
             let delta = screen(dx, dy)
-            scroll(x: delta.x, y: delta.y)
+            scroll(x: delta.x, y: delta.y, modifiers)
 
-        case .zoomBegan: trackpadGesture(hidZoom, phase: phaseBegan)
-        case .zoom(let scale): trackpadGesture(hidZoom, phase: phaseChanged, zoom: (scale - 1) * zoomScale)
-        case .zoomEnded: trackpadGesture(hidZoom, phase: phaseEnded)
+        case .zoomBegan: trackpadGesture(hidZoom, phase: phaseBegan, modifiers)
+        case .zoom(let scale): trackpadGesture(hidZoom, phase: phaseChanged, zoom: (scale - 1) * zoomScale, modifiers)
+        case .zoomEnded: trackpadGesture(hidZoom, phase: phaseEnded, modifiers)
 
         // The tablet measures clockwise, trackpad rotation is counter-clockwise.
-        case .rotateBegan: trackpadGesture(hidRotate, phase: phaseBegan)
-        case .rotate(let degrees): trackpadGesture(hidRotate, phase: phaseChanged, rotate: -degrees * rotateScale)
-        case .rotateEnded: trackpadGesture(hidRotate, phase: phaseEnded)
+        case .rotateBegan: trackpadGesture(hidRotate, phase: phaseBegan, modifiers)
+        case .rotate(let degrees): trackpadGesture(hidRotate, phase: phaseChanged, rotate: -degrees * rotateScale, modifiers)
+        case .rotateEnded: trackpadGesture(hidRotate, phase: phaseEnded, modifiers)
         }
     }
 
@@ -46,7 +43,7 @@ public final class GesturePoster {
 
     /// Pixel scrolling, with the content following the fingers. Scroll events only carry whole
     /// pixels, so the fractions are carried over to the next event.
-    private func scroll(x: Double, y: Double) {
+    private func scroll(x: Double, y: Double, _ modifiers: Shortcut.Modifiers) {
         scrollRemainder.x += x
         scrollRemainder.y += y
         let wx = scrollRemainder.x.rounded(.towardZero), wy = scrollRemainder.y.rounded(.towardZero)
@@ -55,7 +52,7 @@ public final class GesturePoster {
         scrollRemainder.y -= wy
         guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(wy), wheel2: Int32(wx), wheel3: 0)
         else { return }
-        event.flags.formUnion(flags)
+        event.stamp(modifiers)
         event.post(tap: .cghidEventTap)
     }
 
@@ -73,14 +70,14 @@ public final class GesturePoster {
     private let phaseChanged: Int64 = 2
     private let phaseEnded: Int64 = 4
 
-    private func trackpadGesture(_ type: Int64, phase: Int64, zoom: Double = 0, rotate: Double = 0) {
+    private func trackpadGesture(_ type: Int64, phase: Int64, zoom: Double = 0, rotate: Double = 0, _ modifiers: Shortcut.Modifiers) {
         guard let event = CGEvent(source: nil) else { return }
         event.setIntegerValueField(fieldEventType, value: eventTypeGesture)
         event.setIntegerValueField(fieldGestureType, value: type)
         event.setIntegerValueField(fieldPhase, value: phase)
         if type == hidZoom { event.setDoubleValueField(fieldZoom, value: zoom) }
         if type == hidRotate { event.setDoubleValueField(fieldRotate, value: rotate) }
-        event.flags.formUnion(flags)
+        event.stamp(modifiers)
         event.post(tap: .cghidEventTap)
     }
 }
