@@ -163,7 +163,13 @@ public struct TabletSession {
     /// Follows the pen, with the tip and the side button pressing and letting go of what they're
     /// bound to. Every event moves the pointer to where the pen is: a mouse button the pen presses
     /// goes down there, and anything else follows a move there, if there's anywhere to move.
+    ///
+    /// The events are one sample's, and its keys go down and up before any of its pointer events,
+    /// so those carry the modifiers held from then on, as a keyboard's do. Otherwise Krita, hearing
+    /// the pen without Cmd right after Cmd and Z went down, takes the Z back up; and a tap in the
+    /// sample that lets go of Control would be a Control-click.
     private mutating func follow(_ events: [PenEvent], _ out: inout Output) {
+        var changes: [(event: PenEvent, pressed: PadAction?, released: PadAction?)] = []
         for e in events {
             var pressed: PadAction?
             var released: PadAction?
@@ -181,13 +187,17 @@ public struct TabletSession {
             default:
                 break
             }
+            if case .shortcut = pressed { press(pressed!, at: e.time, &out) }
+            if case .shortcut = released { release(released!, &out) }
+            changes.append((e, pressed, released))
+        }
+        for (e, pressed, released) in changes {
             var button: PointerEvent.Button?
             if case .click(let b) = pressed { button = b }
             var releasing = false
             if case .click(let b) = released { releasing = pointer.releaseEnds(b) }
             emit(pointer.follow(e, pressing: button, releasing: releasing), &out)
-            if let pressed, button == nil { press(pressed, at: e.time, &out) }
-            if let released { release(released, tap: !e.canceled, &out) }
+            if case .click = released { release(released!, tap: !e.canceled, &out) }
         }
     }
 
