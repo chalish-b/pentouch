@@ -55,7 +55,7 @@ struct SettingsView: View {
                 }
                 Toggle(isOn: $bridge.settings.tipClicks) {
                     Text("Click with the tip")
-                    Text("Off, touching with the tip moves the pointer without clicking.")
+                    Text("Touch the tablet to click. Turn off to move the pointer without clicking.")
                 }
             }
 
