@@ -509,6 +509,51 @@ private struct PenSession {
 
 // MARK: - Keyboard
 
+/// A held key repeats until it comes up, with the modifiers held; modifiers alone never do.
+@Test func heldKeyRepeats() throws {
+    var k = Keyboard()
+    _ = k.press(Shortcut(keyCode: 0x38, modifiers: [.shift], key: ""))
+    #expect(k.repeatID == nil)
+    _ = k.press(.undo)
+    let id = try #require(k.repeatID)
+    let e = try #require(k.repeatKey(id))
+    #expect(e.keyCode == 0x06 && e.down && e.isRepeat && e.modifiers == [.command, .shift])
+    _ = k.release(.undo)
+    #expect(k.repeatID == nil && k.repeatKey(id) == nil)
+}
+
+/// Only the last key pressed repeats, and when it comes up, an older one still held doesn't take
+/// over, as on a keyboard.
+@Test func onlyTheLastKeyRepeats() throws {
+    var k = Keyboard()
+    let b = Shortcut(keyCode: 0x0B, modifiers: [], key: "B")
+    _ = k.press(b)
+    let first = try #require(k.repeatID)
+    _ = k.press(.undo)
+    let last = try #require(k.repeatID)
+    #expect(k.repeatKey(first) == nil && k.repeatKey(last)?.keyCode == 0x06)
+    _ = k.release(.undo)
+    #expect(k.repeatID == nil)
+}
+
+/// The side button holding a shortcut asks for repeats, a tap doesn't, and repeats stop when the
+/// button lets go.
+@Test func sideButtonShortcutRepeatsWhileHeld() throws {
+    var s = PadSettings()
+    s.penButton = .shortcut(.undo)
+    s.taps[2] = .shortcut(.redo)
+    var p = PenSession(s)
+    _ = p.pen(sample(0, .hoverMove))
+    let down = p.session.handle(.tablet(.pen(sample(0.1, .hoverMove, button: true))))
+    let id = try #require(down.keyRepeat)
+    let first = p.session.repeatKey(id)
+    #expect(first.keyRepeat == id)
+    #expect(first.input == [.key(KeyEvent(keyCode: 0x06, down: true, isModifier: false, modifiers: [.command], isRepeat: true))])
+    #expect(p.session.handle(.tablet(.pen(sample(0.2, .hoverMove)))).keyRepeat == nil)
+    let after = p.session.repeatKey(id)
+    #expect(after.input.isEmpty && after.keyRepeat == nil)
+}
+
 /// Two bindings sharing Shift: the one still held keeps it down.
 @Test func sharedModifierStaysDownUntilTheLastLetsGo() {
     var k = Keyboard()

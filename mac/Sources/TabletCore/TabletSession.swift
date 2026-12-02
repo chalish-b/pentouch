@@ -56,6 +56,8 @@ public struct TabletSession {
         public var pendingLeave: Int?
         /// A button lit up as it was let go of: call `endFlash(_:)` with this a moment later.
         public var flash: Int?
+        /// A key went down and is held: call `repeatKey(_:)` with this after the key repeat delay.
+        public var keyRepeat: Int?
         /// Adjusting ended with Done, from the tablet or the Mac: where the area ended up, to save.
         public var savedArea: SavedArea?
         /// A touch session started for the gestures, as raw motion if `recognizer.config.rawMotion`:
@@ -73,6 +75,7 @@ public struct TabletSession {
     public mutating func handle(_ event: Event) -> Output {
         var out = Output()
         let wasAdjusting = adjusting
+        let wasRepeating = keyboard.repeatID
         switch event {
         case .tablet(.hello(let h)):
             pointer.clickInterval = clickInterval
@@ -135,6 +138,18 @@ public struct TabletSession {
         }
         // The pen goes wherever the area is now. Samples and finger movement can't move it.
         if !event.isSample || out.savedArea != nil { tracker.mapping = pad.mapping }
+        if let id = keyboard.repeatID, id != wasRepeating { out.keyRepeat = id }
+        return out
+    }
+
+    /// Repeats the held key, if `id` is still the press repeating, with `keyRepeat` set to call
+    /// this again after the key repeat interval.
+    public mutating func repeatKey(_ id: Int) -> Output {
+        var out = Output()
+        if let e = keyboard.repeatKey(id) {
+            out.input.append(.key(e))
+            out.keyRepeat = id
+        }
         return out
     }
 

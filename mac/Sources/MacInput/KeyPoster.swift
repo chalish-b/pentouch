@@ -9,6 +9,7 @@ public final class KeyPoster {
     public func post(_ e: KeyEvent) {
         guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(e.keyCode), keyDown: e.down) else { return }
         if e.isModifier { event.type = .flagsChanged }
+        if e.isRepeat { event.setIntegerValueField(.keyboardEventAutorepeat, value: 1) }
         event.flags = CGEventFlags(e.modifiers)
         event.post(tap: .cghidEventTap)
     }

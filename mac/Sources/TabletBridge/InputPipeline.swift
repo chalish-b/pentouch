@@ -130,6 +130,7 @@ final class InputPipeline: @unchecked Sendable {
                 perform(session.confirmLeave(pending))
             }
         }
+        if let id = out.keyRepeat { repeatKey(id, after: NSEvent.keyRepeatDelay) }
         if let flash = out.flash, let id = connection?.id {
             queue.asyncAfter(deadline: .now() + flashDuration) { [self] in
                 guard connection?.id == id, let layout = session.endFlash(flash) else { return }
@@ -137,6 +138,18 @@ final class InputPipeline: @unchecked Sendable {
             }
         }
         if session.adjusting != wasAdjusting { adjusting?(session.adjusting ? .started : .ended(saved: out.savedArea)) }
+    }
+
+    /// Repeats a held key while it's held, at the delay and rate set for the keyboard in macOS.
+    private func repeatKey(_ id: Int, after delay: TimeInterval) {
+        // A delay that isn't one would repeat with no pause at all.
+        guard delay > 0, let connectionID = connection?.id else { return }
+        queue.asyncAfter(deadline: .now() + delay) { [self] in
+            guard connection?.id == connectionID else { return }
+            let out = session.repeatKey(id)
+            perform(out)
+            if let id = out.keyRepeat { repeatKey(id, after: NSEvent.keyRepeatInterval) }
+        }
     }
 
     /// Posts the keys and mouse events, in order.
