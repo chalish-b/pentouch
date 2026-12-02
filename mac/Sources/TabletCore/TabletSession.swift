@@ -2,8 +2,9 @@ import Foundation
 
 /// Everything the Mac decides from what happens: the tablet's samples, and the settings, display,
 /// connection and area adjusting on the Mac side. It runs the buttons and the area (`TabletPad`),
-/// the gestures (`GestureRecognizer`) and the pen (`PenTracker`) together, resolves what the taps
-/// and buttons are bound to, and returns what to post; its owner posts it. A recording is a list
+/// the gestures (`GestureRecognizer`) and the pen (`PenTracker`) together, resolves what the tip,
+/// the side button, the tablet's buttons and the taps are bound to, presses it (keys as keys, mouse
+/// buttons through `Pointer`), and returns what to post; its owner posts it. A recording is a list
 /// of its events (see `SessionLog`), so a recording replays through the same code the app runs.
 public struct TabletSession {
     /// Something that happened, from the tablet or on the Mac side.
@@ -23,33 +24,31 @@ public struct TabletSession {
     public private(set) var pad: TabletPad
     public private(set) var recognizer = GestureRecognizer()
     public private(set) var tracker = PenTracker()
-    /// Taps on the same spot within this long count as a double tap. Read when the tablet says hello.
+    public private(set) var pointer = Pointer()
+    /// Clicks of a button within this long count as a double click. Read when the tablet says hello.
     public var clickInterval = 0.5
     /// Whether an app claims the gestures, as of the last `.claimed`.
     public private(set) var claimed = false
-    /// What the side button holds down, chosen as it went down, so changing its binding mid-press
-    /// still lets go of what it pressed.
-    private var held: PadAction?
+    /// What the tip and the side button hold down, chosen as each went down, so changing a binding
+    /// or a setting mid-press still lets go of what it pressed.
+    private var tipHeld: PadAction?
+    private var sideHeld: PadAction?
 
     public init(settings: PadSettings = PadSettings(), display: Rect = Rect(x: 0, y: 0, width: 1, height: 1)) {
         pad = TabletPad(settings: settings, display: display)
     }
 
+    /// Something to post: a key going down or up, or a mouse event.
+    public enum Input: Equatable, Sendable {
+        case key(Shortcut, down: Bool)
+        case pointer(PointerEvent)
+    }
+
     public struct Output {
-        /// Finger taps, to press and let go of at once, in order.
-        public var actions: [PadAction] = []
-        /// Tablet buttons let go of: let go of what they held.
-        public var released: [PadAction] = []
-        /// Tablet buttons pressed: hold these down until they're `released`.
-        public var pressed: [PadAction] = []
-        /// The side button let go: let go of what it held, at its `.buttonUp` in `pen`.
-        public var sideReleased: PadAction?
-        /// The side button went down: hold this down, from its `.buttonDown` in `pen` until it's
-        /// `sideReleased`.
-        public var sidePressed: PadAction?
-        /// Pans, zooms and rotations, as trackpad events or raw motion. Taps are already in `actions`.
+        /// Keys and mouse events, to post in order.
+        public var input: [Input] = []
+        /// Pans, zooms and rotations, as trackpad events or raw motion. Taps are already in `input`.
         public var gestures: [Gesture] = []
-        public var pen: [PenEvent] = []
         /// To send to the tablet.
         public var layout: PadLayout?
         /// The pen may have left: confirm it with `confirmLeave(_:)` a moment later.
@@ -75,13 +74,11 @@ public struct TabletSession {
         let wasAdjusting = adjusting
         switch event {
         case .tablet(.hello(let h)):
-            tracker.clickInterval = clickInterval
-            tracker.clickRadius = 1.5 / 25.4 * (h.xdpi + h.ydpi) / 2
+            pointer.clickInterval = clickInterval
+            pointer.clickRadius = 1.5 / 25.4 * (h.xdpi + h.ydpi) / 2
             out.layout = pad.setHello(h)
         case .tablet(.touch(let frame)):
             let result = pad.touch(frame)
-            out.pressed = result.pressed
-            out.released = result.released
             out.layout = result.layout
             out.flash = result.flash
             if let rest = result.gestures {
@@ -91,10 +88,13 @@ public struct TabletSession {
                     recognizer.config.rawMotion = claimed
                     out.gesturesStarted = true
                 }
-                take(recognizer.process(rest), &out)
+                take(recognizer.process(rest), at: frame.time, &out)
             }
+            for action in result.released { release(action, tap: !frame.canceled, &out) }
+            for action in result.pressed { press(action, at: frame.time, &out) }
         case .tablet(.pen(let sample)):
-            take(recognizer.pen(inRange: sample.inRange), &out)
+            // Only ends motion: the pen coming near keeps fingers from counting.
+            out.gestures += recognizer.pen(inRange: sample.inRange)
             // While adjusting the area, the pen stays on the tablet.
             guard !adjusting else { break }
             let before = tracker.pendingLeave
@@ -113,17 +113,18 @@ public struct TabletSession {
             // The recognizer still follows the pen, to keep fingers from counting while it's near.
             if adjusting {
                 follow(tracker.finish(), &out)
-                take(recognizer.interrupt(), &out)
+                out.gestures += recognizer.interrupt()
             }
         case .adjusting(false):
             out.layout = pad.finishAdjusting()
         case .connected:
             // Whether one is starting or one ended, the last one's pen and fingers are let go of.
             follow(tracker.finish(), &out)
-            take(recognizer.finish(), &out)
-            out.released = pad.connect()
+            out.gestures += recognizer.finish()
+            for action in pad.connect() { release(action, &out) }
             recognizer = GestureRecognizer()
             tracker = PenTracker()
+            pointer = Pointer()
         }
         if wasAdjusting && !adjusting, case .connected = event {
             // Lost mid-way: nothing to save.
@@ -132,8 +133,6 @@ public struct TabletSession {
         }
         // The pen goes wherever the area is now. Samples and finger movement can't move it.
         if !event.isSample || out.savedArea != nil { tracker.mapping = pad.mapping }
-        // Also after `.connected`, which starts a new tracker.
-        tracker.tipClicks = pad.settings.tipClicks
         return out
     }
 
@@ -144,18 +143,49 @@ public struct TabletSession {
         return out
     }
 
-    /// Passes pen events on, with the side button pressing and letting go of what it's bound to.
+    /// Follows the pen, with the tip and the side button pressing and letting go of what they're
+    /// bound to. Every event moves the pointer to where the pen is: a mouse button the pen presses
+    /// goes down there, and anything else follows a move there, if there's anywhere to move.
     private mutating func follow(_ events: [PenEvent], _ out: inout Output) {
-        out.pen += events
         for e in events {
-            if e.kind == .buttonUp, let action = held {
-                out.sideReleased = action
-                held = nil
+            var pressed: PadAction?
+            var released: PadAction?
+            switch e.kind {
+            case .touchDown:
+                tipHeld = pad.settings.tipClicks ? .click(.left) : nil
+                pressed = tipHeld
+            case .touchUp:
+                (released, tipHeld) = (tipHeld, nil)
+            case .buttonDown:
+                sideHeld = pad.settings.penButton
+                pressed = sideHeld
+            case .buttonUp:
+                (released, sideHeld) = (sideHeld, nil)
+            default:
+                break
             }
-            if e.kind == .buttonDown {
-                held = pad.settings.penButton
-                out.sidePressed = held
+            var button: PointerEvent.Button?
+            if case .click(let b) = pressed { button = b }
+            if let moved = pointer.follow(e, pressing: button, releasing: released != nil) {
+                out.input.append(.pointer(moved))
             }
+            if let pressed, button == nil { press(pressed, at: e.time, &out) }
+            if let released { release(released, tap: !e.canceled, &out) }
+        }
+    }
+
+    /// Holds a binding down, as a key: a shortcut on the keyboard, a mouse button where the pen is.
+    private mutating func press(_ action: PadAction, at time: Double, _ out: inout Output) {
+        switch action {
+        case .shortcut(let shortcut): out.input.append(.key(shortcut, down: true))
+        case .click(let button): out.input.append(.pointer(pointer.press(button, at: time)))
+        }
+    }
+
+    private mutating func release(_ action: PadAction, tap: Bool = true, _ out: inout Output) {
+        switch action {
+        case .shortcut(let shortcut): out.input.append(.key(shortcut, down: false))
+        case .click(let button): out.input.append(.pointer(pointer.release(button, tap: tap)))
         }
     }
 
@@ -163,11 +193,14 @@ public struct TabletSession {
         pad.endFlash(flash)
     }
 
-    /// Passes gestures on, with taps turned into what they're bound to.
-    private func take(_ gestures: [Gesture], _ out: inout Output) {
+    /// Passes gestures on, with taps pressing what they're bound to and letting go at once.
+    private mutating func take(_ gestures: [Gesture], at time: Double, _ out: inout Output) {
         for gesture in gestures {
             if case .tap(let fingers) = gesture {
-                if let action = pad.settings.taps[fingers] { out.actions.append(action) }
+                if let action = pad.settings.taps[fingers] {
+                    press(action, at: time, &out)
+                    release(action, &out)
+                }
             } else {
                 out.gestures.append(gesture)
             }

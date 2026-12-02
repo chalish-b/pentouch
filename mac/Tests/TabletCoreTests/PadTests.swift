@@ -28,17 +28,13 @@ private let corner = PadLayout.Button(action: .button(flip), title: "Flip", fram
 /// A connected tablet, run through `TabletSession` as the app runs it, keeping what it produces.
 private struct Pad {
     var session: TabletSession
-    var actions: [PadAction] = []
+    var input: [TabletSession.Input] = []
     var gestures: [Gesture] = []
-    var pen: [PenEvent] = []
     var layouts: [PadLayout] = []
     var flash: Int?
-    /// What the tablet's buttons and the side button held down and let go of, in order.
-    var keys: [Key] = []
-
-    enum Key: Equatable {
-        case press(PadAction), release(PadAction)
-    }
+    /// What was pressed and let go of, in order, as the bindings that do it.
+    var keys: [Key] { pressesAndReleases(input) }
+    var pointer: [PointerEvent] { pointerEvents(input) }
 
     init(_ settings: PadSettings = PadSettings()) {
         session = TabletSession(settings: settings, display: display)
@@ -51,12 +47,8 @@ private struct Pad {
     }
 
     mutating func take(_ out: TabletSession.Output) {
-        actions += out.actions
+        input += out.input
         gestures += out.gestures
-        keys += out.released.map(Key.release) + out.pressed.map(Key.press)
-        if let release = out.sideReleased { keys.append(.release(release)) }
-        pen += out.pen
-        if let press = out.sidePressed { keys.append(.press(press)) }
         if let layout = out.layout { layouts.append(layout) }
         flash = out.flash ?? flash
     }
@@ -69,6 +61,30 @@ private struct Pad {
     func center(of action: PadLayout.Action) -> (Double, Double) {
         let b = shown.buttons.first { $0.action == action }!
         return (b.target.minX + b.target.width / 2, b.target.minY + b.target.height / 2)
+    }
+}
+
+enum Key: Equatable {
+    case press(PadAction), release(PadAction)
+}
+
+func pointerEvents(_ input: [TabletSession.Input]) -> [PointerEvent] {
+    input.compactMap { if case .pointer(let e) = $0 { e } else { nil } }
+}
+
+/// Keys, and mouse buttons going down and up, as the bindings that press them.
+func pressesAndReleases(_ input: [TabletSession.Input]) -> [Key] {
+    input.compactMap {
+        switch $0 {
+        case .key(let shortcut, down: true): .press(.shortcut(shortcut))
+        case .key(let shortcut, down: false): .release(.shortcut(shortcut))
+        case .pointer(let e):
+            switch e.kind {
+            case .down(let button): .press(.click(button))
+            case .up(let button): .release(.click(button))
+            default: nil
+            }
+        }
     }
 }
 
@@ -232,7 +248,7 @@ private struct Pad {
     #expect(pad.layouts.last!.buttons[0].pressed)
     #expect(pad.keys == [.press(flip)])
     pad.touch(frame(0.1, [:]))
-    #expect(pad.keys == [.press(flip), .release(flip)] && pad.actions.isEmpty && pad.gestures.isEmpty)
+    #expect(pad.keys == [.press(flip), .release(flip)] && pad.gestures.isEmpty)
     // Still lit after the finger lifted, until the flash ends.
     #expect(pad.shown.buttons[0].pressed)
     let ended = pad.session.endFlash(try #require(pad.flash))
@@ -281,7 +297,63 @@ func sideButtonHoldsItsAction(action: PadAction) {
     #expect(pad.keys == [.press(action)])
     pad.feed(hover(0.3, x: 1005))
     #expect(pad.keys == [.press(action), .release(action)])
-    #expect(pad.actions.isEmpty)
+}
+
+/// Mouse buttons held by different inputs stay down on their own: letting go of one leaves the
+/// other dragging.
+@Test func differentButtonsStayDownSeparately() {
+    var s = settings(PadButton(label: "Pan", action: .click(.middle)))
+    s.penButton = .click(.right)
+    var pad = Pad(s)
+    pad.feed(hover(0))
+    pad.touch(frame(0.1, [0: pad.center(of: .button(.click(.middle)))], began: true))
+    pad.feed(hover(0.2, button: true))
+    pad.feed(hover(0.3))
+    pad.feed(hover(0.4, x: 1010))
+    #expect(pad.keys == [.press(.click(.middle)), .press(.click(.right)), .release(.click(.right))])
+    #expect(pad.pointer.last?.kind == .drag(.middle))
+    #expect(pad.pointer.last?.buttons == [.middle])
+}
+
+/// With the pen away, a mouse button goes down where the cursor is, as a plain mouse's: there's no
+/// pen to say where, or how hard. It stays a mouse's until it's let go of, with the pen moving it.
+@Test func buttonWithThePenAwayIsAPlainClick() {
+    var pad = Pad(settings(PadButton(label: "Click", action: .click(.left))))
+    let at = pad.center(of: .button(.click(.left)))
+    pad.touch(frame(0, [0: at], began: true))
+    let down = pad.pointer.last
+    #expect(down?.kind == .down(.left) && down?.location == nil && down?.pen == nil)
+    pad.feed(hover(0.1))
+    #expect(pad.pointer.last?.kind == .drag(.left) && pad.pointer.last?.pen == nil && pad.pointer.last?.location != nil)
+    pad.touch(frame(0.2, [:]))
+    #expect(pad.pointer.last?.kind == .up(.left) && pad.pointer.last?.pen == nil)
+}
+
+/// A mouse button pressed with the pen in range stays the pen's after the pen leaves.
+@Test func buttonPressedWithThePenStaysThePens() throws {
+    var pad = Pad(settings(PadButton(label: "Click", action: .click(.left))))
+    let at = pad.center(of: .button(.click(.left)))
+    pad.feed(hover(0))
+    pad.touch(frame(0.1, [0: at], began: true))
+    #expect(pad.pointer.last?.kind == .down(.left) && pad.pointer.last?.pen != nil)
+    pad.feed(.tablet(.pen(PenSample(time: 0.2, action: .hoverExit, position: Point(x: 1000, y: 700)))))
+    pad.take(pad.session.confirmLeave(try #require(pad.session.tracker.pendingLeave)))
+    pad.touch(frame(0.3, [:]))
+    let up = pad.pointer.last
+    #expect(up?.kind == .up(.left) && up?.pen?.pressure == 0 && up?.location == nil)
+}
+
+/// A finger tap on a mouse button double-clicks when tapped twice, like the button itself.
+@Test func fingerTapsDoubleClick() {
+    var s = PadSettings()
+    s.taps[2] = .click(.left)
+    var pad = Pad(s)
+    for t in [0.0, 0.3] {
+        pad.touch(frame(t, [1: (900, 800), 2: (1300, 800)], began: true))
+        pad.touch(frame(t + 0.1, [:]))
+    }
+    #expect(pad.pointer.map(\.kind) == [.down(.left), .up(.left), .down(.left), .up(.left)])
+    #expect(pad.pointer.map(\.clicks) == [1, 1, 2, 2])
 }
 
 /// Rebinding the side button while it's held lets go of what it pressed, not the new binding.
@@ -338,7 +410,7 @@ func sideButtonHoldsItsAction(action: PadAction) {
     pad.feed(.adjusting(false))
     pad.touch(frame(1, [1: (900, 800), 2: (1300, 800)], began: true))
     pad.touch(frame(1.1, [:]))
-    #expect(pad.actions.isEmpty)
+    #expect(pad.keys.isEmpty)
 }
 
 /// Raw motion goes to whoever claimed it when the touch began, and the claim is an event, so a
@@ -397,9 +469,9 @@ func sideButtonHoldsItsAction(action: PadAction) {
     var pad = Pad()
     pad.feed(.tablet(.pen(PenSample(time: 0, action: .down, position: Point(x: 1000, y: 700), pressure: 0.5))))
     pad.feed(.adjusting(true))
-    #expect(pad.pen.map(\.kind) == [.enterProximity, .tipDown, .tipUp, .leaveProximity])
+    #expect(pad.pointer.map(\.kind) == [.enterProximity, .down(.left), .up(.left), .leaveProximity])
     pad.feed(.tablet(.pen(PenSample(time: 0.1, action: .move, position: Point(x: 1010, y: 700), pressure: 0.5))))
-    #expect(pad.pen.count == 4)
+    #expect(pad.pointer.count == 4)
 }
 
 /// Fingers still on the area when Done is tapped belong to neither the area nor the gestures:
@@ -415,11 +487,11 @@ func sideButtonHoldsItsAction(action: PadAction) {
     pad.touch(frame(0.3, [1: (900, 800), 2: (1300, 800)]))
     pad.touch(frame(0.35, [:]))
     #expect(pad.gestures.isEmpty)
-    #expect(pad.actions.isEmpty)
+    #expect(pad.keys.isEmpty)
     // The next touch is a gesture again.
     pad.touch(frame(1, [1: (900, 800), 2: (1300, 800)], began: true))
     pad.touch(frame(1.1, [:]))
-    #expect(pad.actions == [.shortcut(.undo)])
+    #expect(pad.keys == [.press(.shortcut(.undo)), .release(.shortcut(.undo))])
 }
 
 /// Starting to adjust from the Mac while a finger holds a tablet button: it can't turn into Done.
@@ -468,16 +540,16 @@ func sideButtonHoldsItsAction(action: PadAction) {
         SessionLog.line(.tablet(.touch(frame(0.1, [:])))),
     ]
     var session = TabletSession()
-    var actions: [PadAction] = []
+    var input: [TabletSession.Input] = []
     var adjusted = false
     for line in lines {
-        actions += session.handle(try #require(SessionLog.event(line))).pressed
+        input += session.handle(try #require(SessionLog.event(line))).input
         adjusted = adjusted || session.adjusting
     }
     #expect(session.pad.settings.buttons.map(\.label) == ["Flip"])
     // Adjusting ended with the connection, so the tap reaches the button.
     #expect(adjusted && !session.adjusting)
-    #expect(actions == [flip])
+    #expect(pressesAndReleases(input) == [.press(flip), .release(flip)])
 }
 
 // MARK: - Adjusting the area
@@ -551,14 +623,14 @@ func sideButtonHoldsItsAction(action: PadAction) {
     var pad = Pad(s)
     pad.feed(.tablet(.pen(PenSample(time: 0, action: .down, position: Point(x: 1000, y: 700), pressure: 0.5))))
     pad.feed(.tablet(.pen(PenSample(time: 0.01, action: .up, position: Point(x: 1000, y: 700)))))
-    #expect(!pad.pen.contains { $0.kind == .tipDown || $0.kind == .tipUp })
+    #expect(pad.keys.isEmpty)
     // Settings carry over to the next connection.
     pad.feed(.connected(true))
     pad.feed(.tablet(.hello(hello)))
     s.tipClicks = true
     pad.feed(.settings(s))
     pad.feed(.tablet(.pen(PenSample(time: 1, action: .down, position: Point(x: 1000, y: 700), pressure: 0.5))))
-    #expect(pad.pen.last?.kind == .tipDown)
+    #expect(pad.keys == [.press(.click(.left))])
 }
 
 // MARK: - Wire

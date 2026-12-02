@@ -16,8 +16,9 @@ import Testing
 /// to a 2560×1440 display with the default settings.
 struct AppSessionTests {
     var gestures: [(time: Double, gesture: Gesture)] = []
-    var actions: [(time: Double, action: PadAction)] = []
-    var pen: [(time: Double, event: PenEvent)] = []
+    /// Shortcuts pressed.
+    var actions: [(time: Double, shortcut: Shortcut)] = []
+    var pointer: [(time: Double, event: PointerEvent)] = []
     var session = TabletSession(display: Rect(x: 0, y: 0, width: 2560, height: 1440))
 
     init() throws {
@@ -32,8 +33,13 @@ struct AppSessionTests {
             }
             let out = session.handle(event)
             gestures += out.gestures.map { (time, $0) }
-            actions += out.actions.map { (time, $0) }
-            pen += out.pen.map { (time, $0) }
+            for input in out.input {
+                switch input {
+                case .key(let shortcut, down: true): actions.append((time, shortcut))
+                case .key: break
+                case .pointer(let e): pointer.append((time, e))
+                }
+            }
         }
     }
 
@@ -42,7 +48,7 @@ struct AppSessionTests {
     }
 
     @Test func tapsUndoAndRedo() {
-        #expect(actions.map(\.action) == [.undo, .undo, .undo, .redo, .redo, .redo].map(PadAction.shortcut))
+        #expect(actions.map(\.shortcut) == [.undo, .undo, .undo, .redo, .redo, .redo])
     }
 
     @Test func pinchesOnlyZoom() {
@@ -63,37 +69,40 @@ struct AppSessionTests {
     }
 
     @Test func penStaysInProximityThroughEveryStroke() {
-        let kinds = pen.map(\.event.kind)
+        let kinds = pointer.map(\.event.kind)
         #expect(kinds.filter { $0 == .enterProximity }.count == 1)
         #expect(!kinds.contains(.leaveProximity))
-        #expect(kinds.filter { $0 == .tipDown }.count == 7)
-        #expect(kinds.filter { $0 == .tipUp }.count == 7)
+        #expect(kinds.filter { $0 == .down(.left) }.count == 7)
+        #expect(kinds.filter { $0 == .up(.left) }.count == 7)
     }
 
+    /// With the tip clicking, there's pressure only while the left button is down, and every
+    /// press has some.
     @Test func pressureOnlyWhileTouching() {
-        for (_, e) in pen {
-            if e.tip { #expect(e.pressure > 0) } else { #expect(e.pressure == 0) }
+        for (_, e) in pointer where e.pen!.pressure > 0 {
+            #expect(e.buttons.contains(.left))
         }
-        #expect(pen.map(\.event.pressure).max()! > 0.99)
+        #expect(pointer.filter { $0.event.kind == .down(.left) }.allSatisfy { $0.event.pen!.pressure > 0 })
+        #expect(pointer.map { $0.event.pen!.pressure }.max()! > 0.99)
     }
 
     @Test func sideButtonWorksHoveringAndDrawing() {
-        let presses = pen.filter { $0.event.kind == .buttonDown }
+        let presses = pointer.filter { $0.event.kind == .down(.right) }
         #expect(presses.count == 5)
-        #expect(presses.filter { $0.event.tip }.count == 2)
-        #expect(pen.filter { $0.event.kind == .buttonUp }.count == 5)
+        #expect(presses.filter { $0.event.buttons.contains(.left) }.count == 2)
+        #expect(pointer.filter { $0.event.kind == .up(.right) }.count == 5)
     }
 
     @Test func tiltLeansLeft() {
-        let drawing = pen.filter(\.event.tip).map(\.event)
+        let drawing = pointer.filter { $0.event.buttons.contains(.left) }.map { $0.event.pen! }
         #expect(drawing.map(\.tiltX).reduce(0, +) / Double(drawing.count) < -0.1)
     }
 
     @Test func confirmingTheLastHoverExitLeavesProximity() throws {
         var session = self.session
         let pending = try #require(session.tracker.pendingLeave)
-        #expect(session.confirmLeave(pending).pen.map(\.kind) == [.leaveProximity])
-        #expect(session.confirmLeave(pending).pen.isEmpty)
+        #expect(pointerEvents(session.confirmLeave(pending).input).map(\.kind) == [.leaveProximity])
+        #expect(session.confirmLeave(pending).input.isEmpty)
     }
 }
 
@@ -154,13 +163,13 @@ private var tablet: PenTracker {
 
 @Test func penDownWithoutHoverEntersProximityFirst() {
     var t = tablet
-    #expect(t.process(sample(0, .down, pressure: 0.5)).map(\.kind) == [.enterProximity, .tipDown])
+    #expect(t.process(sample(0, .down, pressure: 0.5)).map(\.kind) == [.enterProximity, .touchDown])
 }
 
 @Test func cancelLiftsAndLeaves() {
     var t = tablet
     _ = t.process(sample(0, .down, pressure: 0.5, button: true))
-    #expect(t.process(sample(0.01, .cancel)).map(\.kind) == [.buttonUp, .tipUp, .leaveProximity])
+    #expect(t.process(sample(0.01, .cancel)).map(\.kind) == [.buttonUp, .touchUp, .leaveProximity])
 }
 
 @Test func finishReleasesEverything() {
@@ -168,7 +177,7 @@ private var tablet: PenTracker {
     _ = t.process(sample(0, .down, pressure: 0.5))
     _ = t.process(sample(0.01, .move, pressure: 0.6, button: true))
     let out = t.finish()
-    #expect(out.map(\.kind) == [.tipUp, .buttonUp, .leaveProximity])
+    #expect(out.map(\.kind) == [.touchUp, .buttonUp, .leaveProximity])
     #expect(out.allSatisfy { $0.pressure == 0 })
     #expect(t.finish().isEmpty)
 }
@@ -189,7 +198,7 @@ private var tablet: PenTracker {
 @Test func liftWithoutHoverLeavesOnceConfirmed() throws {
     var t = tablet
     _ = t.process(sample(0, .down, pressure: 0.5))
-    #expect(t.process(sample(0.01, .up)).map(\.kind) == [.tipUp])
+    #expect(t.process(sample(0.01, .up)).map(\.kind) == [.touchUp])
     #expect(t.leaveIfStillAway(try #require(t.pendingLeave)).map(\.kind) == [.leaveProximity])
 }
 
@@ -290,83 +299,157 @@ func appMapping(_ hello: TabletHello, display: Rect = Rect(x: 0, y: 0, width: 25
     }
 }
 
+/// A session connected to a 2304×1440 tablet on a 2560×1440 display, for following the pen through it.
+private struct PenSession {
+    var session: TabletSession
+
+    init(_ settings: PadSettings = PadSettings()) {
+        session = TabletSession(settings: settings, display: Rect(x: 0, y: 0, width: 2560, height: 1440))
+        _ = session.handle(.connected(true))
+        _ = session.handle(.tablet(.hello(TabletHello(width: 2304, height: 1440, xdpi: 249, ydpi: 249))))
+    }
+
+    mutating func pen(_ sample: PenSample) -> [PointerEvent] {
+        pointerEvents(session.handle(.tablet(.pen(sample))).input)
+    }
+
+    mutating func settings(_ settings: PadSettings) {
+        _ = session.handle(.settings(settings))
+    }
+}
+
 /// Double taps on folders in Finder and some single taps, in two rounds (recorded with the Android
 /// app). A pen's second tap lands up to about half a millimetre from the first. In the second
 /// round, one double tap had a third tap, one was too slow to count (two single taps), and one
 /// landed 6 screen points apart, which a mouse-sized tolerance missed.
 @Test func doubleTapsCountAsDoubleClicks() throws {
     let url = try #require(Bundle.module.url(forResource: "double-taps", withExtension: "txt", subdirectory: "Fixtures"))
-    var tracker = PenTracker()
-    tracker.clickRadius = 1.5 / 25.4 * 249
+    var session = TabletSession(display: Rect(x: 0, y: 0, width: 2560, height: 1440))
+    _ = session.handle(.connected(true))
     var clicks: [Int] = []
     for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") {
-        switch try #require(SessionLog.event(line)) {
-        case .tablet(.hello(let h)):
-            tracker.mapping = appMapping(h)
-        case .tablet(.pen(let sample)):
-            clicks += tracker.process(sample).filter { $0.kind == .tipDown }.map(\.clicks)
-        default:
-            break
-        }
+        let out = session.handle(try #require(SessionLog.event(line)))
+        clicks += pointerEvents(out.input).filter { $0.kind == .down(.left) }.map(\.clicks)
     }
     #expect(clicks == [1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 1, 1, 1, 1]  // first round
                     + [1, 2, 3, 1, 2, 1, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 3])
 }
 
 @Test func strokeKeepsItsClickCountUntilLifted() {
-    var t = tablet
-    _ = t.process(sample(0, .down, pressure: 0.5))
-    let drag = t.process(sample(0.01, .move, x: 1200, pressure: 0.5))
-    let up = t.process(sample(0.02, .up, x: 1200))
-    #expect(drag.map(\.clicks) == [1])
-    #expect(up.map(\.clicks) == [1])
-    #expect(t.process(sample(0.03, .hoverMove, x: 1200)).map(\.clicks) == [0])
+    var p = PenSession()
+    _ = p.pen(sample(0, .down, pressure: 0.5))
+    let drag = p.pen(sample(0.01, .move, x: 1200, pressure: 0.5))
+    let up = p.pen(sample(0.02, .up, x: 1200))
+    #expect(drag.map(\.kind) == [.drag(.left)] && drag.map(\.clicks) == [1])
+    #expect(up.map(\.kind) == [.up(.left)] && up.map(\.clicks) == [1])
+    #expect(p.pen(sample(0.03, .hoverMove, x: 1200)).map(\.clicks) == [0])
 }
 
 /// A tap right after a stroke, near where the stroke began, is a single click: only taps start
 /// double taps. The same goes for a contact the tablet cancelled.
 @Test func strokesAndCancelledContactsDontStartDoubleTaps() {
-    var t = tablet
-    _ = t.process(sample(0, .down, pressure: 0.5))
-    _ = t.process(sample(0.05, .move, x: 1200, pressure: 0.5))
-    _ = t.process(sample(0.10, .up, x: 1200))
-    #expect(t.process(sample(0.30, .down, x: 1160, pressure: 0.5)).map(\.clicks) == [1])
-    _ = t.process(sample(0.32, .cancel, x: 1160))
-    #expect(t.process(sample(0.40, .down, x: 1160, pressure: 0.5)).map(\.clicks) == [0, 1])  // back in range, then down
-    _ = t.process(sample(0.43, .up, x: 1160))
-    #expect(t.process(sample(0.55, .down, x: 1161, pressure: 0.5)).map(\.clicks) == [2])
+    var p = PenSession()
+    _ = p.pen(sample(0, .down, pressure: 0.5))
+    _ = p.pen(sample(0.05, .move, x: 1200, pressure: 0.5))
+    _ = p.pen(sample(0.10, .up, x: 1200))
+    #expect(p.pen(sample(0.30, .down, x: 1160, pressure: 0.5)).map(\.clicks) == [1])
+    _ = p.pen(sample(0.32, .cancel, x: 1160))
+    #expect(p.pen(sample(0.40, .down, x: 1160, pressure: 0.5)).map(\.clicks) == [0, 1])  // back in range, then down
+    _ = p.pen(sample(0.43, .up, x: 1160))
+    #expect(p.pen(sample(0.55, .down, x: 1161, pressure: 0.5)).map(\.clicks) == [2])
 }
 
-/// With tip clicks off, the tip only moves the pointer: the pen stays in proximity, and the side
-/// button still clicks. The pressure still follows the tip, so a held mouse button draws with it.
-@Test func tipWithoutClicksOnlyMoves() throws {
-    var t = tablet
-    t.tipClicks = false
-    var out = t.process(sample(0, .hoverEnter))
-    out += t.process(sample(0.01, .hoverExit))
-    out += t.process(sample(0.02, .down, pressure: 0.5))
-    out += t.process(sample(0.03, .move, x: 1200, pressure: 0.6, button: true))
-    out += t.process(sample(0.04, .move, x: 1210, pressure: 0.6))
-    out += t.process(sample(0.05, .up, x: 1210))
-    out += t.leaveIfStillAway(try #require(t.pendingLeave))
-    #expect(out.map(\.kind) == [.enterProximity, .move, .move, .buttonDown, .buttonUp, .move, .leaveProximity])
-    #expect(out.allSatisfy { !$0.tip && $0.clicks == 0 })
-    #expect(out.map(\.pressure) == [0, 0, 0.5, 0.6, 0.6, 0, 0])
+/// With tip clicks off, the tip only moves the pointer, but with its pressure: a mouse button the
+/// side button holds draws with it, as a resting pen does.
+@Test func tipWithoutClicksMovesWithItsPressure() {
+    var s = PadSettings()
+    s.tipClicks = false
+    s.penButton = .click(.left)
+    var p = PenSession(s)
+    var out = p.pen(sample(0, .hoverEnter))
+    out += p.pen(sample(0.02, .down, pressure: 0.5))
+    out += p.pen(sample(0.03, .move, x: 1200, pressure: 0.6, button: true))
+    out += p.pen(sample(0.04, .move, x: 1210, pressure: 0.7, button: true))
+    out += p.pen(sample(0.05, .move, x: 1220, pressure: 0.6))
+    out += p.pen(sample(0.06, .up, x: 1220))
+    // Letting go of the button moves the stroke to where the pen is first, so it ends there.
+    #expect(out.map(\.kind) == [.enterProximity, .move, .move, .down(.left), .drag(.left), .drag(.left), .up(.left), .move])
+    #expect(out.map { $0.pen!.pressure } == [0, 0, 0.5, 0.6, 0.7, 0.6, 0.6, 0])
+    #expect(out[5].location != out[4].location)
 }
 
-/// A contact that began without clicking stays that way when tip clicks come on, until it lifts.
-/// One that was clicking lifts as soon as they go off.
-@Test func switchingTipClicksWaitsForTheNextContact() {
-    var t = tablet
-    t.tipClicks = false
-    _ = t.process(sample(0, .down, pressure: 0.5))
-    t.tipClicks = true
-    #expect(t.process(sample(0.01, .move, x: 1200, pressure: 0.5)).map(\.kind) == [.move])
-    _ = t.process(sample(0.02, .up, x: 1200))
-    #expect(t.process(sample(0.03, .down, x: 1200, pressure: 0.5)).map(\.kind) == [.tipDown])
-    t.tipClicks = false
-    #expect(t.process(sample(0.04, .move, x: 1210, pressure: 0.5)).map(\.kind) == [.tipUp])
-    #expect(t.process(sample(0.05, .move, x: 1220, pressure: 0.5)).map(\.kind) == [.move])
+/// What the tip presses is chosen as it touches, as for any binding: changing the setting
+/// mid-contact waits for the next one, either way.
+@Test func tipClicksChangeAtTheNextContact() {
+    var s = PadSettings()
+    s.tipClicks = false
+    var p = PenSession(s)
+    _ = p.pen(sample(0, .down, pressure: 0.5))
+    s.tipClicks = true
+    p.settings(s)
+    #expect(p.pen(sample(0.01, .move, x: 1200, pressure: 0.5)).map(\.kind) == [.move])
+    _ = p.pen(sample(0.02, .up, x: 1200))
+    #expect(p.pen(sample(0.03, .down, x: 1200, pressure: 0.5)).map(\.kind) == [.down(.left)])
+    s.tipClicks = false
+    p.settings(s)
+    #expect(p.pen(sample(0.04, .move, x: 1210, pressure: 0.5)).map(\.kind) == [.drag(.left)])
+    #expect(p.pen(sample(0.05, .up, x: 1210)).map(\.kind) == [.up(.left)])
+}
+
+/// A tap is a press and a release, with nothing between, and a lift after moving ends the stroke
+/// where the pen is first.
+@Test func liftsMoveOnlyIfThePenMoved() {
+    var p = PenSession()
+    var tap = p.pen(sample(0, .down, pressure: 0.5))
+    tap += p.pen(sample(0.05, .up))
+    #expect(tap.map(\.kind) == [.enterProximity, .down(.left), .up(.left)])
+    _ = p.pen(sample(1, .down, pressure: 0.5))
+    _ = p.pen(sample(1.05, .move, x: 1200, pressure: 0.5))
+    let lift = p.pen(sample(1.1, .up, x: 1210))
+    #expect(lift.map(\.kind) == [.drag(.left), .up(.left)])
+    #expect(lift.map(\.location) == [lift[1].location, lift[1].location])
+}
+
+/// A side button on Left Click double-clicks like a mouse.
+@Test func sideButtonDoubleClicks() {
+    var s = PadSettings()
+    s.penButton = .click(.left)
+    var p = PenSession(s)
+    var out = p.pen(sample(0, .hoverMove))
+    for t in [0.1, 0.3] {
+        out += p.pen(sample(t, .hoverMove, button: true))
+        out += p.pen(sample(t + 0.05, .hoverMove))
+    }
+    #expect(out.filter { $0.kind == .down(.left) }.map(\.clicks) == [1, 2])
+    #expect(out.filter { $0.kind == .up(.left) }.map(\.clicks) == [1, 2])
+}
+
+/// A press that ended because the pen went away, not because the button was let go of, can't
+/// start a double click.
+@Test func cancelledSideButtonPressIsNotAClick() {
+    var s = PadSettings()
+    s.penButton = .click(.left)
+    var p = PenSession(s)
+    var out = p.pen(sample(0, .hoverMove, button: true))
+    out += p.pen(sample(0.05, .cancel, button: true))
+    out += p.pen(sample(0.1, .hoverMove, button: true))
+    #expect(out.filter { $0.kind == .down(.left) }.map(\.clicks) == [1, 1])
+}
+
+/// The tip and the side button both on Left Click each press it and let go of it, and it stays down
+/// while either holds it.
+@Test func twoInputsOnOneButtonEachPressIt() {
+    var s = PadSettings()
+    s.penButton = .click(.left)
+    var p = PenSession(s)
+    var out = p.pen(sample(0, .down, pressure: 0.5))
+    out += p.pen(sample(0.1, .move, pressure: 0.5, button: true))
+    out += p.pen(sample(0.2, .move, pressure: 0.5))
+    out += p.pen(sample(0.3, .move, x: 1200, pressure: 0.5))
+    out += p.pen(sample(0.4, .up, x: 1200))
+    #expect(out.map(\.kind) == [.enterProximity, .down(.left), .down(.left), .up(.left), .drag(.left), .up(.left)])
+    #expect(out.filter { $0.kind == .down(.left) }.map(\.clicks) == [1, 1])
+    #expect(out.last?.buttons == [])
 }
 
 // MARK: - Raw motion

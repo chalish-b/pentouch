@@ -21,7 +21,7 @@ final class InputPipeline: @unchecked Sendable {
     private var connectionCount = 0
     private let actions = ActionPoster()
     private let gestures = GesturePoster()
-    private let pen = PenPoster()
+    private let pointer = PointerPoster()
     private lazy var clients = GestureClients(queue: queue)
     /// Adjusting the area started, or ended: with Done, which saves the area, or with the tablet
     /// going away, which doesn't.
@@ -121,9 +121,6 @@ final class InputPipeline: @unchecked Sendable {
         if out.gesturesStarted {
             connection?.rawClient = session.recognizer.config.rawMotion ? clients.claimant : nil
         }
-        out.actions.forEach(actions.post)
-        out.released.forEach(release)
-        out.pressed.forEach(press)
         perform(out)
         out.gestures.forEach(post)
         if let layout = out.layout { connection?.link.send(Wire.layout(layout)) }
@@ -142,32 +139,15 @@ final class InputPipeline: @unchecked Sendable {
         if session.adjusting != wasAdjusting { adjusting?(session.adjusting ? .started : .ended(saved: out.savedArea)) }
     }
 
-    /// Posts the pen, with the side button letting go of what it held and pressing what it's bound
-    /// to where it does, so they land in order with the pen's own clicks and where the pen is.
+    /// Posts the keys and mouse events, in order.
     private func perform(_ out: TabletSession.Output) {
-        for e in out.pen {
-            pen.post(e)
-            if e.kind == .buttonUp, let action = out.sideReleased { release(action) }
-            if e.kind == .buttonDown, let action = out.sidePressed { press(action) }
-        }
-    }
-
-    /// Holds a binding down, as a key: a shortcut on the keyboard, a mouse button where the pen is.
-    private func press(_ action: PadAction) {
-        switch action {
-        case .shortcut(let shortcut):
-            actions.press(shortcut)
-            pen.modifiers = actions.held
-        case .click(let button): pen.press(button)
-        }
-    }
-
-    private func release(_ action: PadAction) {
-        switch action {
-        case .shortcut(let shortcut):
-            actions.release(shortcut)
-            pen.modifiers = actions.held
-        case .click(let button): pen.release(button)
+        for input in out.input {
+            switch input {
+            case .key(let shortcut, down: true): actions.press(shortcut)
+            case .key(let shortcut, down: false): actions.release(shortcut)
+            case .pointer(let e): pointer.post(e)
+            }
+            pointer.modifiers = actions.held
         }
     }
 

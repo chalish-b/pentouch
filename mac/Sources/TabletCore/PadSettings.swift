@@ -46,8 +46,8 @@ public struct Shortcut: Codable, Hashable, Sendable, CustomStringConvertible {
 }
 
 /// What a tap, a tablet button or the pen's side button presses: a shortcut, or a mouse button
-/// where the cursor is. Each works like a key: taps and tablet buttons press it and let go at once,
-/// and the side button holds it down for as long as it's held.
+/// where the pen is (or the cursor, with the pen away). Each works like a key: tablet buttons and
+/// the side button hold it down for as long as they're held, and taps press it and let go at once.
 public enum PadAction: Hashable, Sendable, CustomStringConvertible {
     case shortcut(Shortcut)
     case click(MouseButton)

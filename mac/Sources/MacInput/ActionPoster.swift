@@ -1,31 +1,10 @@
 import CoreGraphics
 import TabletCore
 
-/// Presses what taps, tablet buttons and the side button are bound to: a shortcut, typed into the
-/// frontmost app, or a mouse button where the cursor is. The pen's mouse buttons are `PenPoster`'s.
+/// Presses and lets go of shortcuts, typed into the frontmost app the way a keyboard types them.
+/// Mouse buttons are `PointerPoster`'s.
 public final class ActionPoster {
     public init() {}
-
-    /// Presses it and lets go at once.
-    public func post(_ action: PadAction) {
-        switch action {
-        case .shortcut(let shortcut): press(shortcut); release(shortcut)
-        case .click(let button): click(button)
-        }
-    }
-
-    private func click(_ button: PadAction.MouseButton) {
-        let location = CGEvent(source: nil)?.location ?? .zero
-        let (down, up, mouseButton): (CGEventType, CGEventType, CGMouseButton) = switch button {
-        case .left: (.leftMouseDown, .leftMouseUp, .left)
-        case .right: (.rightMouseDown, .rightMouseUp, .right)
-        case .middle: (.otherMouseDown, .otherMouseUp, .center)
-        }
-        for type in [down, up] {
-            CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: location, mouseButton: mouseButton)?
-                .post(tap: .cghidEventTap)
-        }
-    }
 
     // Left-hand modifier keys, in the order a hand presses them.
     private static let modifierKeys: [(Shortcut.Modifiers, CGKeyCode, CGEventFlags)] = [
