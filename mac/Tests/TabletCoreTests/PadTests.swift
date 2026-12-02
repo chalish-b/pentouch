@@ -22,7 +22,7 @@ private func settings(_ buttons: PadButton...) -> PadSettings {
 }
 
 /// A button in the top-right corner, for `ButtonTouches` alone.
-private let corner = PadLayout.Button(action: .button(flip), title: "Flip", frame: Rect(x: 2010, y: 5, width: 180, height: 110),
+private let corner = PadLayout.Button(action: .button(PadBinding(flip, hold: true)), title: "Flip", frame: Rect(x: 2010, y: 5, width: 180, height: 110),
                                       target: Rect(x: 2000, y: 0, width: 200, height: 120))
 
 /// A connected tablet, run through `TabletSession` as the app runs it, keeping what it produces.
@@ -60,6 +60,12 @@ private struct Pad {
     /// The middle of the button that does `action`, as last shown.
     func center(of action: PadLayout.Action) -> (Double, Double) {
         let b = shown.buttons.first { $0.action == action }!
+        return (b.target.minX + b.target.width / 2, b.target.minY + b.target.height / 2)
+    }
+
+    /// The middle of the user's button bound to `action`, as last shown.
+    func center(of action: PadAction) -> (Double, Double) {
+        let b = shown.buttons.first { if case .button(let binding) = $0.action { binding?.action == action } else { false } }!
         return (b.target.minX + b.target.width / 2, b.target.minY + b.target.height / 2)
     }
 }
@@ -214,7 +220,7 @@ func pressesAndReleases(_ input: [TabletSession.Input]) -> [Key] {
     b.setButtons([corner])
     _ = b.process(frame(0, [0: (2100, 60)], began: true))
     var other = corner
-    other.action = .button(brush)
+    other.action = .button(PadBinding(brush, hold: true))
     b.setButtons([other])
     #expect(b.process(frame(0.1, [0: (2100, 60)])).rest.fingers.isEmpty)
     let lifted = b.process(frame(0.2, [:]))
@@ -257,8 +263,8 @@ func pressesAndReleases(_ input: [TabletSession.Input]) -> [Key] {
 // MARK: - Session
 
 @Test func tabletButtonHoldsItsShortcutAndFlashes() throws {
-    var pad = Pad(settings(PadButton(label: "Flip", action: flip)))
-    let at = pad.center(of: .button(flip))
+    var pad = Pad(settings(PadButton(label: "Flip", action: flip, hold: true)))
+    let at = pad.center(of: flip)
     pad.touch(frame(0, [0: at], began: true))
     #expect(pad.layouts.last!.buttons[0].pressed)
     #expect(pad.keys == [.press(flip)])
@@ -274,7 +280,7 @@ func pressesAndReleases(_ input: [TabletSession.Input]) -> [Key] {
 /// Buttons let go of in the same frame flash together, and stop together.
 @Test func buttonsLetGoTogetherFlashTogether() throws {
     var pad = Pad(settings(PadButton(label: "Flip", action: flip), PadButton(label: "Brush", action: brush)))
-    pad.touch(frame(0, [0: pad.center(of: .button(flip)), 1: pad.center(of: .button(brush))], began: true))
+    pad.touch(frame(0, [0: pad.center(of: flip), 1: pad.center(of: brush)], began: true))
     pad.touch(frame(0.1, [:], canceled: true))
     #expect(pad.shown.buttons.allSatisfy { $0.pressed })
     let flash = try #require(pad.flash)
@@ -286,10 +292,10 @@ func pressesAndReleases(_ input: [TabletSession.Input]) -> [Key] {
 /// Each flash ends on its own timer: an earlier button's can't cut a later one short.
 @Test func flashesEndSeparately() throws {
     var pad = Pad(settings(PadButton(label: "Flip", action: flip), PadButton(label: "Brush", action: brush)))
-    pad.touch(frame(0, [0: pad.center(of: .button(flip))], began: true))
+    pad.touch(frame(0, [0: pad.center(of: flip)], began: true))
     pad.touch(frame(0.05, [:]))
     let first = try #require(pad.flash)
-    pad.touch(frame(0.1, [0: pad.center(of: .button(brush))], began: true))
+    pad.touch(frame(0.1, [0: pad.center(of: brush)], began: true))
     pad.touch(frame(0.15, [:]))
     _ = pad.session.endFlash(first)
     #expect(!pad.shown.buttons[0].pressed && pad.shown.buttons[1].pressed)
@@ -303,7 +309,8 @@ private func hover(_ t: Double, x: Double = 1000, button: Bool = false) -> Table
 @Test(arguments: [brush, .shortcut(.undo), .click(.left), .click(.right)])
 func sideButtonHoldsItsAction(action: PadAction) {
     var s = PadSettings()
-    s.penButton = action
+    s.penButton.action = action
+    s.penButton.hold = true
     var pad = Pad(s)
     pad.feed(hover(0))
     pad.feed(hover(0.1, button: true))
@@ -318,10 +325,10 @@ func sideButtonHoldsItsAction(action: PadAction) {
 /// as a key held on a keyboard does.
 @Test(arguments: [PadAction.shortcut(.undo), .shortcut(.redo)])
 func sharedShortcutStaysDownUntilTheLastLetsGo(tap: PadAction) {
-    var s = settings(PadButton(label: "Undo", action: .shortcut(.undo)))
+    var s = settings(PadButton(label: "Undo", action: .shortcut(.undo), hold: true))
     s.taps[2] = tap
     var pad = Pad(s)
-    let button = pad.center(of: .button(.shortcut(.undo)))
+    let button = pad.center(of: .shortcut(.undo))
     pad.touch(frame(0, [0: button], began: true))
     pad.touch(frame(0.5, [0: button, 1: (800, 700)]))
     pad.touch(frame(0.51, [0: button, 1: (800, 700), 2: (1000, 700)]))
@@ -333,14 +340,56 @@ func sharedShortcutStaysDownUntilTheLastLetsGo(tap: PadAction) {
     #expect(k.filter { !$0.down }.map(\.keyCode) == (tap == .shortcut(.redo) ? [0x38, 0x06, 0x37] : [0x06, 0x37]))
 }
 
+/// A tablet button or the side button that doesn't hold presses its binding once, as it goes down,
+/// whatever it's bound to.
+@Test(arguments: [flip, .shortcut(.undo), .click(.left), .click(.right)])
+func bindingsPressedOnceLetGoAtOnce(action: PadAction) {
+    var s = settings(PadButton(label: "Once", action: action, hold: false))
+    s.penButton.action = action
+    s.penButton.hold = false
+    var pad = Pad(s)
+    pad.touch(frame(0, [0: pad.center(of: action)], began: true))
+    #expect(pad.keys == [.press(action), .release(action)])
+    pad.touch(frame(0.1, [:]))
+    #expect(pad.keys == [.press(action), .release(action)])
+    pad.feed(hover(0.2))
+    pad.feed(hover(0.3, button: true))
+    pad.feed(hover(0.4, x: 1005, button: true))
+    pad.feed(hover(0.5, x: 1005))
+    #expect(pad.keys == [.press(action), .release(action), .press(action), .release(action)])
+}
+
+/// Shortcuts start out pressed once; mouse buttons and modifiers alone, held. Choosing another
+/// action starts it out as that action does, and settings saved before the choice existed load
+/// with the defaults.
+@Test func bindingsHoldAsTheirActionDoesByDefault() throws {
+    let shift = PadAction.shortcut(Shortcut(keyCode: 0x38, modifiers: [.shift], key: ""))
+    #expect(!PadButton(action: flip).binding.hold && PadButton(action: shift).binding.hold && PadButton(action: .click(.left)).binding.hold)
+    var button = PadButton(action: .click(.left))
+    button.action = flip
+    #expect(!button.binding.hold)
+    var s = PadSettings()
+    #expect(s.penButton.hold)
+    s.penButton.action = .shortcut(.undo)
+    #expect(!s.penButton.hold)
+    s.penButton.hold = true
+    s.penButton.action = .shortcut(.undo)
+    #expect(s.penButton.hold)
+    let old = #"{"penButton": {"shortcut": {"keyCode": 6, "modifiers": 8, "key": "Z"}}, "#
+        + #""buttons": [{"id": "\#(UUID().uuidString)", "label": "", "action": {"shortcut": {"keyCode": 56, "modifiers": 4, "key": ""}}}]}"#
+    let loaded = try JSONDecoder().decode(PadSettings.self, from: Data(old.utf8))
+    #expect(!loaded.penButton.hold && loaded.buttons[0].binding.hold)
+    #expect(try JSONDecoder().decode(PadSettings.self, from: JSONEncoder().encode(s)) == s)
+}
+
 /// Mouse buttons held by different inputs stay down on their own: letting go of one leaves the
 /// other dragging.
 @Test func differentButtonsStayDownSeparately() {
     var s = settings(PadButton(label: "Pan", action: .click(.middle)))
-    s.penButton = .click(.right)
+    s.penButton.action = .click(.right)
     var pad = Pad(s)
     pad.feed(hover(0))
-    pad.touch(frame(0.1, [0: pad.center(of: .button(.click(.middle)))], began: true))
+    pad.touch(frame(0.1, [0: pad.center(of: .click(.middle))], began: true))
     pad.feed(hover(0.2, button: true))
     pad.feed(hover(0.3))
     pad.feed(hover(0.4, x: 1010))
@@ -353,7 +402,7 @@ func sharedShortcutStaysDownUntilTheLastLetsGo(tap: PadAction) {
 /// pen to say where, or how hard. It stays a mouse's until it's let go of, with the pen moving it.
 @Test func buttonWithThePenAwayIsAPlainClick() {
     var pad = Pad(settings(PadButton(label: "Click", action: .click(.left))))
-    let at = pad.center(of: .button(.click(.left)))
+    let at = pad.center(of: .click(.left))
     pad.touch(frame(0, [0: at], began: true))
     let down = pad.pointer.last
     #expect(down?.kind == .down(.left) && down?.location == nil && down?.pen == nil)
@@ -366,7 +415,7 @@ func sharedShortcutStaysDownUntilTheLastLetsGo(tap: PadAction) {
 /// A mouse button pressed with the pen in range stays the pen's after the pen leaves.
 @Test func buttonPressedWithThePenStaysThePens() throws {
     var pad = Pad(settings(PadButton(label: "Click", action: .click(.left))))
-    let at = pad.center(of: .button(.click(.left)))
+    let at = pad.center(of: .click(.left))
     pad.feed(hover(0))
     pad.touch(frame(0.1, [0: at], began: true))
     #expect(pad.pointer.last?.kind == .down(.left) && pad.pointer.last?.pen != nil)
@@ -393,10 +442,10 @@ func sharedShortcutStaysDownUntilTheLastLetsGo(tap: PadAction) {
 /// Rebinding the side button while it's held lets go of what it pressed, not the new binding.
 @Test func sideButtonLetsGoOfWhatItPressed() {
     var s = PadSettings()
-    s.penButton = brush
+    s.penButton.action = brush
     var pad = Pad(s)
     pad.feed(hover(0, button: true))
-    s.penButton = .click(.right)
+    s.penButton.action = .click(.right)
     pad.feed(.settings(s))
     pad.feed(hover(0.1))
     #expect(pad.keys == [.press(brush), .release(brush)])
@@ -466,7 +515,7 @@ func sharedShortcutStaysDownUntilTheLastLetsGo(tap: PadAction) {
 /// A finger already on a button when the tablet connects never fires it.
 @Test func buttonHeldFromBeforeTheConnectionFiresNothing() {
     var pad = Pad(settings(PadButton(label: "Flip", action: flip)))
-    let at = pad.center(of: .button(flip))
+    let at = pad.center(of: flip)
     pad.touch(frame(0, [0: at]))
     pad.touch(frame(0.1, [:]))
     #expect(pad.keys.isEmpty)
@@ -475,7 +524,7 @@ func sharedShortcutStaysDownUntilTheLastLetsGo(tap: PadAction) {
 /// Nothing stays held down when the tablet goes away under a finger on a button.
 @Test func losingTheTabletLetsGoOfHeldButtons() {
     var pad = Pad(settings(PadButton(label: "Flip", action: flip)))
-    pad.touch(frame(0, [0: pad.center(of: .button(flip))], began: true))
+    pad.touch(frame(0, [0: pad.center(of: flip)], began: true))
     pad.feed(.connected(false))
     #expect(pad.keys == [.press(flip), .release(flip)])
 }
@@ -531,7 +580,7 @@ func sharedShortcutStaysDownUntilTheLastLetsGo(tap: PadAction) {
 /// Starting to adjust from the Mac while a finger holds a tablet button: it can't turn into Done.
 @Test func adjustingUnderAHeldButtonFiresNothing() {
     var pad = Pad(settings(PadButton(label: "Flip", action: flip)))
-    let at = pad.center(of: .button(flip))
+    let at = pad.center(of: flip)
     pad.touch(frame(0, [0: at], began: true))
     pad.feed(.adjusting(true))
     pad.touch(frame(0.1, [:]))
@@ -560,7 +609,7 @@ func sharedShortcutStaysDownUntilTheLastLetsGo(tap: PadAction) {
 /// A recording replays through the session as it happened, Mac-side changes included.
 @Test func recordingsReplayTheirSettingsAndAdjusting() throws {
     let s = settings(PadButton(label: "Flip", action: flip))
-    let at = Pad(s).center(of: .button(flip))
+    let at = Pad(s).center(of: flip)
     let lines = [
         SessionLog.line(.display(display)),
         SessionLog.line(.settings(s)),
@@ -633,7 +682,7 @@ func sharedShortcutStaysDownUntilTheLastLetsGo(tap: PadAction) {
     let s = try JSONDecoder().decode(PadSettings.self, from: Data("{}".utf8))
     #expect(s == PadSettings())
     #expect(s.taps == [2: .shortcut(.undo), 3: .shortcut(.redo)])
-    #expect(s.penButton == .click(.right))
+    #expect(s.penButton == PadBinding(.click(.right), hold: true))
 }
 
 @Test func settingsSurviveTheRoundTrip() throws {
@@ -671,7 +720,7 @@ func sharedShortcutStaysDownUntilTheLastLetsGo(tap: PadAction) {
 
 @Test func layoutMessage() {
     let layout = PadLayout(area: Rect(x: 0, y: 128, width: 2304, height: 1296),
-                           buttons: [PadLayout.Button(action: .button(flip), title: "Flip", frame: Rect(x: 2100, y: 7, width: 190, height: 113),
+                           buttons: [PadLayout.Button(action: .button(PadBinding(flip, hold: true)), title: "Flip", frame: Rect(x: 2100, y: 7, width: 190, height: 113),
                                                       target: Rect(x: 2093, y: 0, width: 211, height: 127), active: false, pressed: true)],
                            adjusting: true, caption: "Drag")
     let data = [UInt8](Wire.layout(layout))

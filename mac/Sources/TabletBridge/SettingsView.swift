@@ -47,7 +47,12 @@ struct SettingsView: View {
             }
 
             Section("Pen") {
-                LabeledContent("Side button") { field("pen", $bridge.settings.penButton) }
+                LabeledContent("Side button") {
+                    HStack {
+                        field("pen", $bridge.settings.penButton.action)
+                        holdToggle($bridge.settings.penButton.hold, for: bridge.settings.penButton)
+                    }
+                }
                 Toggle(isOn: $bridge.settings.tipClicks) {
                     Text("Click with the tip")
                     Text("Off, touching with the tip moves the pointer without clicking.")
@@ -74,6 +79,7 @@ struct SettingsView: View {
             TextField("Label", text: button.label, prompt: Text(button.wrappedValue.action?.description ?? "Label"))
                 .labelsHidden()
             field(id.uuidString, button.action)
+            holdToggle(button.binding.hold, for: button.wrappedValue.binding)
             Button { move(id, by: -1) } label: { Image(systemName: "chevron.up") }
                 .disabled(index == 0)
                 .help("Move towards the corner")
@@ -90,6 +96,14 @@ struct SettingsView: View {
         ActionField(action: action, recording: Binding(
             get: { recording == id },
             set: { recording = $0 ? id : (recording == id ? nil : recording) }))
+    }
+
+    /// Whether a button holds its binding down like a key, or presses it once.
+    private func holdToggle(_ hold: Binding<Bool>, for binding: PadBinding?) -> some View {
+        Toggle("Hold", isOn: hold)
+            .toggleStyle(.checkbox)
+            .disabled(binding == nil)
+            .help("Held down for as long as the button is, like a key. Off, it's pressed once as the button goes down.")
     }
 
     private func move(_ id: UUID, by offset: Int) {

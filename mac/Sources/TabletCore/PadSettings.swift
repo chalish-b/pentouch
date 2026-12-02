@@ -46,14 +46,23 @@ public struct Shortcut: Codable, Hashable, Sendable, CustomStringConvertible {
 }
 
 /// What a tap, a tablet button or the pen's side button presses: a shortcut, or a mouse button
-/// where the pen is (or the cursor, with the pen away). Each works like a key: tablet buttons and
-/// the side button hold it down for as long as they're held, and taps press it and let go at once.
+/// where the pen is (or the cursor, with the pen away). Each works like a key: pressed and let go
+/// of at once, or held down for as long as its button is (`PadBinding`).
 public enum PadAction: Hashable, Sendable, CustomStringConvertible {
     case shortcut(Shortcut)
     case click(MouseButton)
 
     public enum MouseButton: String, Codable, Hashable, Sendable {
         case left, right, middle
+    }
+
+    /// Whether a button bound to it holds it unless the user chooses otherwise: mouse buttons and
+    /// modifiers alone, which are for holding, but not shortcuts, which are mostly for doing once.
+    public var holdsByDefault: Bool {
+        switch self {
+        case .shortcut(let shortcut): shortcut.isModifierOnly
+        case .click: true
+        }
     }
 
     public var description: String {
@@ -87,19 +96,73 @@ extension PadAction: Codable {
     }
 }
 
-/// A button along the tablet's top edge, which does its action when tapped.
+/// An action, and how a button presses it: held down like a key from the button's press to its
+/// release, or pressed and let go of at once as the button goes down.
+public struct PadBinding: Hashable, Sendable {
+    public var action: PadAction
+    public var hold: Bool
+
+    /// `hold` nil holds the action as it does by default.
+    public init(_ action: PadAction, hold: Bool? = nil) {
+        self.action = action
+        self.hold = hold ?? action.holdsByDefault
+    }
+}
+
+extension PadBinding: Codable {
+    private enum CodingKeys: String, CodingKey { case hold }
+
+    /// Saved as its action, with `hold` beside the action's own keys. One saved before bindings
+    /// could hold or not holds as its action does by default.
+    public init(from decoder: Decoder) throws {
+        self.init(try PadAction(from: decoder),
+                  hold: try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(Bool.self, forKey: .hold))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try action.encode(to: encoder)
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(hold, forKey: .hold)
+    }
+}
+
+extension Optional where Wrapped == PadBinding {
+    /// What's bound, if anything. Binding another action holds it or not as that action does by
+    /// default.
+    public var action: PadAction? {
+        get { self?.action }
+        set { if newValue != self?.action { self = newValue.map { PadBinding($0) } } }
+    }
+
+    /// Whether what's bound is held. Nothing bound is never held.
+    public var hold: Bool {
+        get { self?.hold ?? false }
+        set { self?.hold = newValue }
+    }
+}
+
+/// A button along the tablet's top edge, which does what it's bound to when a finger presses it.
 public struct PadButton: Codable, Hashable, Identifiable, Sendable {
     public var id: UUID
     /// Shown on the tablet. Empty shows the action instead.
     public var label: String
     /// Nil does nothing.
-    public var action: PadAction?
+    public var binding: PadBinding?
 
-    public init(id: UUID = UUID(), label: String = "", action: PadAction? = nil) {
+    /// `hold` nil holds the action as it does by default.
+    public init(id: UUID = UUID(), label: String = "", action: PadAction? = nil, hold: Bool? = nil) {
         self.id = id
         self.label = label
-        self.action = action
+        binding = action.map { PadBinding($0, hold: hold) }
     }
+
+    public var action: PadAction? {
+        get { binding.action }
+        set { binding.action = newValue }
+    }
+
+    // Saved under "action", as buttons were before they could hold or not.
+    private enum CodingKeys: String, CodingKey { case id, label, binding = "action" }
 
     /// What the tablet shows on it.
     public var title: String {
@@ -129,8 +192,8 @@ public struct PadSettings: Codable, Hashable, Sendable {
     /// What each finger tap does, by how many fingers tap (`GestureConfig.tapFingers`). A count
     /// that's missing does nothing.
     public var taps: [Int: PadAction] = [2: .shortcut(.undo), 3: .shortcut(.redo)]
-    /// Nil does nothing.
-    public var penButton: PadAction? = .click(.right)
+    /// What the pen's side button does. Nil does nothing.
+    public var penButton: PadBinding? = PadBinding(.click(.right))
     /// Whether touching the tablet with the pen's tip clicks, or only moves the pointer.
     public var tipClicks = true
     /// Along the tablet's top edge: the first in the top-right corner, the rest to its left.
@@ -151,7 +214,7 @@ public struct PadSettings: Codable, Hashable, Sendable {
         let defaults = PadSettings()
         taps = try c.decodeIfPresent([Int: PadAction].self, forKey: .taps) ?? defaults.taps
         // A side button set to nothing is stored as null, which is different from a missing key.
-        penButton = c.contains(.penButton) ? try c.decodeIfPresent(PadAction.self, forKey: .penButton) : defaults.penButton
+        penButton = c.contains(.penButton) ? try c.decodeIfPresent(PadBinding.self, forKey: .penButton) : defaults.penButton
         tipClicks = try c.decodeIfPresent(Bool.self, forKey: .tipClicks) ?? defaults.tipClicks
         buttons = try c.decodeIfPresent([PadButton].self, forKey: .buttons) ?? defaults.buttons
         area = try c.decodeIfPresent(AreaPlacement.self, forKey: .area)

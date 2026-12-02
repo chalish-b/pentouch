@@ -31,7 +31,7 @@ public struct TabletSession {
     /// Whether an app claims the gestures, as of the last `.claimed`.
     public private(set) var claimed = false
     /// What the tip and the side button hold down, chosen as each went down, so changing a binding
-    /// or a setting mid-press still lets go of what it pressed.
+    /// or a setting mid-press still lets go of what it pressed. Nil for a binding pressed once.
     private var tipHeld: PadAction?
     private var sideHeld: PadAction?
 
@@ -96,6 +96,7 @@ public struct TabletSession {
             }
             for action in result.released { release(action, tap: !frame.canceled, &out) }
             for action in result.pressed { press(action, at: frame.time, &out) }
+            for action in result.once { pressOnce(action, at: frame.time, &out) }
         case .tablet(.pen(let sample)):
             // Only ends motion: the pen coming near keeps fingers from counting.
             out.gestures += recognizer.pen(inRange: sample.inRange)
@@ -167,6 +168,8 @@ public struct TabletSession {
         for e in events {
             var pressed: PadAction?
             var released: PadAction?
+            /// Pressed and let go of at once.
+            var once: PadAction?
             switch e.kind {
             case .touchDown:
                 tipHeld = pad.settings.tipClicks ? .click(.left) : nil
@@ -174,21 +177,33 @@ public struct TabletSession {
             case .touchUp:
                 (released, tipHeld) = (tipHeld, nil)
             case .buttonDown:
-                sideHeld = pad.settings.penButton
+                let binding = pad.settings.penButton
+                sideHeld = binding?.hold == true ? binding?.action : nil
                 pressed = sideHeld
+                if binding?.hold == false { once = binding?.action }
             case .buttonUp:
                 (released, sideHeld) = (sideHeld, nil)
             default:
                 break
             }
             var button: PointerEvent.Button?
-            if case .click(let b) = pressed { button = b }
+            if case .click(let b) = pressed ?? once { button = b }
             var releasing = false
             if case .click(let b) = released { releasing = pointer.releaseEnds(b) }
             emit(pointer.follow(e, pressing: button, releasing: releasing), &out)
             if let pressed, button == nil { press(pressed, at: e.time, &out) }
+            if let once {
+                if button == nil { press(once, at: e.time, &out) }
+                release(once, &out)
+            }
             if let released { release(released, tap: !e.canceled, &out) }
         }
+    }
+
+    /// Presses a binding and lets go of it at once.
+    private mutating func pressOnce(_ action: PadAction, at time: Double, _ out: inout Output) {
+        press(action, at: time, &out)
+        release(action, &out)
     }
 
     /// Holds a binding down, as a key: a shortcut on the keyboard, a mouse button where the pen is.
@@ -221,10 +236,7 @@ public struct TabletSession {
     private mutating func take(_ gestures: [Gesture], at time: Double, _ out: inout Output) {
         for gesture in gestures {
             if case .tap(let fingers) = gesture {
-                if let action = pad.settings.taps[fingers] {
-                    press(action, at: time, &out)
-                    release(action, &out)
-                }
+                if let action = pad.settings.taps[fingers] { pressOnce(action, at: time, &out) }
             } else {
                 out.gestures.append(gesture)
             }

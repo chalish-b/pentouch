@@ -2,8 +2,8 @@ import Foundation
 
 /// Splits the fingers between the tablet's buttons and everything else. A finger that lands on a
 /// button belongs to it until it lifts, and gestures never see it. A button works like a key: what
-/// it's bound to goes down as the finger lands and comes up as it lifts. Done and Reset act when the
-/// finger lifts on them, as buttons on a screen do.
+/// it's bound to is pressed once as the finger lands, or held down from then until it lifts. Done
+/// and Reset act when the finger lifts on them, as buttons on a screen do.
 public struct ButtonTouches {
     /// Where each button is pressed, and what it does.
     private struct Target: Equatable {
@@ -57,6 +57,8 @@ public struct ButtonTouches {
         /// Pressed as a finger landed on its button, and held down until it's `released`.
         public var pressed: [PadAction] = []
         public var released: [PadAction] = []
+        /// Pressed and let go of at once, as a finger landed on its button.
+        public var once: [PadAction] = []
         /// Buttons whose finger lifted, by index.
         public var lifted: [Int] = []
         /// Done and Reset, lifted on, with the tablet not withdrawing the touch.
@@ -87,9 +89,13 @@ public struct ButtonTouches {
             } else if watched, !down.contains(finger.id), let p = finger.position,
                       let i = targets.firstIndex(where: { $0.active && $0.rect.contains(p) }) {
                 var press = Press(button: i, position: p)
-                if case .button(let action?) = targets[i].action {
-                    press.held = action
-                    result.pressed.append(action)
+                if case .button(let binding?) = targets[i].action {
+                    if binding.hold {
+                        press.held = binding.action
+                        result.pressed.append(binding.action)
+                    } else {
+                        result.once.append(binding.action)
+                    }
                 }
                 presses[finger.id] = press
             } else {

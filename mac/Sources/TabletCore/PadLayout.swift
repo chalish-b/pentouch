@@ -5,7 +5,7 @@ import Foundation
 public struct PadLayout: Equatable, Sendable {
     public enum Action: Equatable, Sendable {
         /// One of the user's buttons: does its action, if it has one.
-        case button(PadAction?)
+        case button(PadBinding?)
         /// While adjusting the area.
         case done, reset
     }
@@ -99,7 +99,7 @@ public struct PadGeometry: Equatable, Sendable {
             return PadLayout.Button(action: action, title: title, frame: frame, target: target, active: active)
         }
         var buttons = settings.buttons.enumerated().map { i, b in
-            button(.button(b.action), b.title, x: width - Double(i + 1) * cell, active: adjusting == nil)
+            button(.button(b.binding), b.title, x: width - Double(i + 1) * cell, active: adjusting == nil)
         }
         if adjusting != nil {
             buttons += [button(.done, "Done", x: 0), button(.reset, "Reset", x: cell)]

@@ -365,7 +365,7 @@ private struct PenSession {
 @Test func tipWithoutClicksMovesWithItsPressure() {
     var s = PadSettings()
     s.tipClicks = false
-    s.penButton = .click(.left)
+    s.penButton.action = .click(.left)
     var p = PenSession(s)
     var out = p.pen(sample(0, .hoverEnter))
     out += p.pen(sample(0.02, .down, pressure: 0.5))
@@ -414,7 +414,7 @@ private struct PenSession {
 /// A side button on Left Click double-clicks like a mouse.
 @Test func sideButtonDoubleClicks() {
     var s = PadSettings()
-    s.penButton = .click(.left)
+    s.penButton.action = .click(.left)
     var p = PenSession(s)
     var out = p.pen(sample(0, .hoverMove))
     for t in [0.1, 0.3] {
@@ -429,7 +429,7 @@ private struct PenSession {
 /// start a double click.
 @Test func cancelledSideButtonPressIsNotAClick() {
     var s = PadSettings()
-    s.penButton = .click(.left)
+    s.penButton.action = .click(.left)
     var p = PenSession(s)
     var out = p.pen(sample(0, .hoverMove, button: true))
     out += p.pen(sample(0.05, .cancel, button: true))
@@ -442,7 +442,7 @@ private struct PenSession {
 /// with the last.
 @Test func twoInputsOnOneButtonHoldItLikeOne() {
     var s = PadSettings()
-    s.penButton = .click(.left)
+    s.penButton.action = .click(.left)
     var p = PenSession(s)
     var out = p.pen(sample(0, .down, pressure: 0.5))
     out += p.pen(sample(0.1, .move, pressure: 0.5, button: true))
@@ -457,7 +457,7 @@ private struct PenSession {
 /// and press, which would make a double click.
 @Test func handingAButtonOverKeepsItDown() {
     var s = PadSettings()
-    s.penButton = .click(.left)
+    s.penButton.action = .click(.left)
     var p = PenSession(s)
     var out = p.pen(sample(0, .hoverMove, button: true))
     out += p.pen(sample(0.1, .down, pressure: 0.5))
@@ -471,7 +471,7 @@ private struct PenSession {
 /// A modifier on the side button is down before the tip clicks, when both go down in one sample.
 @Test func sideButtonModifierComesBeforeTheTipsClick() {
     var s = PadSettings()
-    s.penButton = .shortcut(Shortcut(keyCode: 0x37, modifiers: [.command], key: ""))
+    s.penButton.action = .shortcut(Shortcut(keyCode: 0x37, modifiers: [.command], key: ""))
     var p = PenSession(s)
     _ = p.pen(sample(0, .hoverMove))
     let out = p.session.handle(.tablet(.pen(sample(0.1, .down, pressure: 0.5, button: true)))).input
@@ -487,7 +487,7 @@ private struct PenSession {
 /// pressure is gone.
 @Test func liftUnderAHeldButtonStillMoves() {
     var s = PadSettings()
-    s.penButton = .click(.left)
+    s.penButton.action = .click(.left)
     var p = PenSession(s)
     _ = p.pen(sample(0, .down, pressure: 0.5, button: true))
     let lift = p.pen(sample(0.1, .up, button: true))
@@ -497,7 +497,7 @@ private struct PenSession {
 /// Mouse events carry the modifiers bindings hold, as a mouse's do with keys held.
 @Test func mouseEventsCarryHeldModifiers() {
     var s = PadSettings()
-    s.penButton = .shortcut(Shortcut(keyCode: 0x37, modifiers: [.command], key: ""))
+    s.penButton.action = .shortcut(Shortcut(keyCode: 0x37, modifiers: [.command], key: ""))
     var p = PenSession(s)
     _ = p.pen(sample(0, .hoverMove, button: true))
     let drawn = p.pen(sample(0.1, .down, pressure: 0.5, button: true)) + p.pen(sample(0.2, .move, x: 1200, pressure: 0.5, button: true))
@@ -540,7 +540,8 @@ private struct PenSession {
 /// button lets go.
 @Test func sideButtonShortcutRepeatsWhileHeld() throws {
     var s = PadSettings()
-    s.penButton = .shortcut(.undo)
+    s.penButton.action = .shortcut(.undo)
+    s.penButton.hold = true
     s.taps[2] = .shortcut(.redo)
     var p = PenSession(s)
     _ = p.pen(sample(0, .hoverMove))

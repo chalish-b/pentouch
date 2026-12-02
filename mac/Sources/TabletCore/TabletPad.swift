@@ -35,6 +35,8 @@ public struct TabletPad {
         /// Held down by a finger on its button, until it's `released`.
         public var pressed: [PadAction] = []
         public var released: [PadAction] = []
+        /// Pressed and let go of at once, by a finger landing on its button.
+        public var once: [PadAction] = []
         /// The fingers left for the gesture recognizer, if they go to it.
         public var gestures: TouchFrame?
         public var layout: PadLayout?
@@ -95,6 +97,7 @@ public struct TabletPad {
         let rest = touched.rest
         result.pressed = touched.pressed
         result.released = touched.released
+        result.once = touched.once
         // Buttons let go of together flash together, on one timer.
         let lit = touched.lifted.filter { if case .button = shown?.buttons[$0].action { true } else { false } }
         if !lit.isEmpty {
