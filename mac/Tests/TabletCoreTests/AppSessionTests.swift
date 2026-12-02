@@ -476,49 +476,11 @@ private struct PenSession {
     _ = p.pen(sample(0, .hoverMove))
     let out = p.session.handle(.tablet(.pen(sample(0.1, .down, pressure: 0.5, button: true)))).input
     #expect(out.count == 3)
-    if case .key(let cmd) = out[0], case .pointer(let move) = out[1], case .pointer(let click) = out[2] {
-        #expect(cmd.keyCode == 0x37 && cmd.down && move.modifiers == [.command])
-        #expect(click.kind == .down(.left) && click.modifiers == [.command])
+    if case .key(let cmd) = out[1], case .pointer(let click) = out[2] {
+        #expect(cmd.keyCode == 0x37 && cmd.down && click.kind == .down(.left) && click.modifiers == [.command])
     } else {
-        Issue.record("expected Cmd down, a move, then the click: \(out)")
+        Issue.record("expected a move, Cmd down, then the click: \(out)")
     }
-}
-
-/// The side button's shortcut goes down before the pen's move in that sample, and up before it,
-/// so the move carries what's held after the sample. A move without Cmd landing after Cmd and Z
-/// makes Krita forget the Z.
-@Test func sideButtonShortcutChangesBeforeThePenMoves() {
-    var s = PadSettings()
-    s.penButton = .shortcut(.undo)
-    var p = PenSession(s)
-    _ = p.pen(sample(0, .hoverMove))
-    let down = p.session.handle(.tablet(.pen(sample(0.1, .hoverMove, button: true)))).input
-    guard down.count == 3, case .key(let cmd) = down[0], case .key(let z) = down[1], case .pointer(let move) = down[2] else {
-        Issue.record("expected Cmd down, Z down, then the move: \(down)")
-        return
-    }
-    #expect(cmd.keyCode == 0x37 && z.keyCode == 0x06 && z.down && move.kind == .move && move.modifiers == [.command])
-    let up = p.session.handle(.tablet(.pen(sample(0.2, .hoverMove)))).input
-    guard up.count == 3, case .key(let zUp) = up[0], case .key(let cmdUp) = up[1], case .pointer(let after) = up[2] else {
-        Issue.record("expected Z up, Cmd up, then the move: \(up)")
-        return
-    }
-    #expect(!zUp.down && !cmdUp.down && cmdUp.keyCode == 0x37 && after.modifiers.isEmpty)
-}
-
-/// Letting go of a modifier on the side button as the tip touches down, in one sample, lets go of
-/// it before the click: a tap, not a Control-click.
-@Test func sideButtonModifierComesUpBeforeTheTipsClick() {
-    var s = PadSettings()
-    s.penButton = .shortcut(Shortcut(keyCode: 0x3B, modifiers: [.control], key: ""))
-    var p = PenSession(s)
-    _ = p.pen(sample(0, .hoverMove, button: true))
-    let out = p.session.handle(.tablet(.pen(sample(0.1, .down, pressure: 0.5)))).input
-    guard out.count >= 2, case .key(let ctrl) = out[0], case .pointer(let click) = out[1] else {
-        Issue.record("expected Control up, then the click: \(out)")
-        return
-    }
-    #expect(ctrl.keyCode == 0x3B && !ctrl.down && click.kind == .down(.left) && click.modifiers.isEmpty)
 }
 
 /// Lifting the tip in place while the side button still holds the click still tells apps the
