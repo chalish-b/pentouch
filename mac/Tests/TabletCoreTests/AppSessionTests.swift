@@ -338,7 +338,7 @@ func appMapping(_ hello: TabletHello, display: Rect = Rect(x: 0, y: 0, width: 25
 }
 
 /// With tip clicks off, the tip only moves the pointer: the pen stays in proximity, and the side
-/// button still clicks.
+/// button still clicks. The pressure still follows the tip, so a held mouse button draws with it.
 @Test func tipWithoutClicksOnlyMoves() throws {
     var t = tablet
     t.tipClicks = false
@@ -350,7 +350,8 @@ func appMapping(_ hello: TabletHello, display: Rect = Rect(x: 0, y: 0, width: 25
     out += t.process(sample(0.05, .up, x: 1210))
     out += t.leaveIfStillAway(try #require(t.pendingLeave))
     #expect(out.map(\.kind) == [.enterProximity, .move, .move, .buttonDown, .buttonUp, .move, .leaveProximity])
-    #expect(out.allSatisfy { !$0.tip && $0.pressure == 0 && $0.clicks == 0 })
+    #expect(out.allSatisfy { !$0.tip && $0.clicks == 0 })
+    #expect(out.map(\.pressure) == [0, 0, 0.5, 0.6, 0.6, 0, 0])
 }
 
 /// A contact that began without clicking stays that way when tip clicks come on, until it lifts.

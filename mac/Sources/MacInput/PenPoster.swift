@@ -71,7 +71,7 @@ public final class PenPoster {
         }
     }
 
-    /// The tablet's own button bits: the tip, and the mouse button the side button holds.
+    /// The tablet's own button bits: the tip's click, and the mouse button a binding holds.
     private func tabletButtons(_ e: PenEvent?) -> Int64 {
         let side: Int64 = switch held {
         case .left: 1

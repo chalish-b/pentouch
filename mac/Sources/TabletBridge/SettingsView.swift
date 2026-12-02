@@ -50,7 +50,7 @@ struct SettingsView: View {
                 LabeledContent("Side button") { field("pen", $bridge.settings.penButton) }
                 Toggle(isOn: $bridge.settings.tipClicks) {
                     Text("Click with the tip")
-                    Text("Off, the tip only moves the pointer, as hovering does.")
+                    Text("Off, touching with the tip moves the pointer without clicking.")
                 }
             }
 

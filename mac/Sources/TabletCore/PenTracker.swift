@@ -14,6 +14,7 @@ public struct PenEvent: Equatable, Sendable {
     public var kind: Kind
     /// Global screen points.
     public var location: Point
+    /// How hard the tip presses, whenever it touches the tablet, clicking or not; 0 in the air.
     public var pressure: Double
     /// -1…1 each: how far the pen's top leans right and down (towards you), as macOS reports tilt.
     public var tiltX: Double
@@ -40,7 +41,7 @@ public struct PenTracker {
     /// a mouse clicks twice without moving, so the radius is about a millimetre and a half.
     public var clickInterval = 0.5
     public var clickRadius = 15.0
-    /// Off, touching the tablet with the tip only moves the pointer, as hovering does, and clicks
+    /// Off, touching the tablet with the tip moves the pointer without clicking, and clicks
     /// come from elsewhere: the side button, finger taps, tablet buttons or the keyboard. Switching
     /// it off lifts the tip on the next sample; switching it on waits for the next contact.
     public var tipClicks = true
@@ -73,8 +74,9 @@ public struct PenTracker {
         // The top leans away from the direction Android says the pen points. Checked against
         // VirtualTablet's tilt for the same pen posture.
         let lean = sin(min(max(sample.tilt, 0), .pi / 2))
+        let touching = sample.action == .down || sample.action == .move
         func event(_ kind: PenEvent.Kind) -> PenEvent {
-            PenEvent(kind: kind, location: location, pressure: tip ? min(max(sample.pressure, 0), 1) : 0,
+            PenEvent(kind: kind, location: location, pressure: touching ? min(max(sample.pressure, 0), 1) : 0,
                      tiltX: -lean * sin(sample.orientation), tiltY: -lean * cos(sample.orientation),
                      tip: tip, button: button, eraser: eraser, clicks: tip || kind == .tipUp ? clicks : 0)
         }
@@ -103,7 +105,6 @@ public struct PenTracker {
             out.append(event(.enterProximity))
         }
 
-        let touching = sample.action == .down || sample.action == .move
         // Every touch down is a new contact, even if the last one's lift never reached the tracker.
         if sample.action != .move { pointerOnly = false }
         if touching && !tipClicks { pointerOnly = true }
