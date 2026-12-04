@@ -26,7 +26,6 @@ VirtualTablet is still installed and used now and then. `tablet-draw.sh` runs it
 - **The pen's tilt convention** was matched against VirtualTablet's output for the same pen posture.
 - **Android reports the pen leaving hover range just before the tip touches down.** The tracker holds hover exits (and lifts) back for a moment, so apps don't see the pen leave and return on every stroke.
 - **Raw `getevent` input has kernel quirks:** positions aren't resent for repeated taps in the same spot, and lifts can be lost. These live only in `GeteventFrames`, never in the recognizer.
-- **The Mac app targets the current macOS (27) on purpose.** macOS picks an app's look from the SDK version recorded in its binary, and Xcode 27.2's `swift build` records the minimum macOS version there instead of the real SDK. A minimum below 26 brings back the old, pre-Liquid Glass look, so don't lower it.
 
 ## Working on it
 

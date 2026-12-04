@@ -14,9 +14,13 @@ echo "Building the Android app…"
 (cd "$root/android" && JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" ./gradlew assembleRelease -q --console=plain)
 
 echo "Building the Mac app…"
-(cd "$root/mac" && swift build -c release --product TabletBridge)
+# Passes the SDK to the linker so the binary records its real version: Xcode 27's swift build
+# records the minimum macOS instead, and macOS then draws the app in its old, pre-Liquid Glass look.
+swift_build=(swift build -c release
+    -Xswiftc -Xclang-linker -Xswiftc -isysroot -Xswiftc -Xclang-linker -Xswiftc "$(xcrun --show-sdk-path)")
+(cd "$root/mac" && "${swift_build[@]}" --product TabletBridge)
 # The gestures-only tool that tablet-draw.sh runs beside VirtualTablet.
-(cd "$root/mac" && swift build -c release --product tablet-gestures)
+(cd "$root/mac" && "${swift_build[@]}" --product tablet-gestures)
 
 # Quit it cleanly first: overwriting a running app's signed binary gets it killed on the spot,
 # which would skip closing the tablet app.
