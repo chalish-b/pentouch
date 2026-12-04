@@ -26,10 +26,11 @@ VirtualTablet is still installed and used now and then. `tablet-draw.sh` runs it
 - **The pen's tilt convention** was matched against VirtualTablet's output for the same pen posture.
 - **Android reports the pen leaving hover range just before the tip touches down.** The tracker holds hover exits (and lifts) back for a moment, so apps don't see the pen leave and return on every stroke.
 - **Raw `getevent` input has kernel quirks:** positions aren't resent for repeated taps in the same spot, and lifts can be lost. These live only in `GeteventFrames`, never in the recognizer.
+- **The Mac app targets the current macOS (27) on purpose.** macOS picks an app's look from the SDK version recorded in its binary, and Xcode 27.2's `swift build` records the minimum macOS version there instead of the real SDK. A minimum below 26 brings back the old, pre-Liquid Glass look, so don't lower it.
 
 ## Working on it
 
-- **Build with `scripts/build.sh`.** Once a change is done and its reviews are settled, run it yourself to install the result, rather than leaving the build to the user. It builds the APK with Android Studio's JDK, uses Xcode's `/usr/bin/swift` (the swiftly toolchain first on `PATH` doesn't work with the installed SDK), installs the app and the Krita plugin, and restarts a running app. The Mac app reinstalls the APK on the tablet whenever its hash changes. Krita only loads plugin changes after a restart.
+- **Build with `scripts/build.sh`.** Once a change is done and its reviews are settled, run it yourself to install the result, rather than leaving the build to the user. It builds the APK with Android Studio's JDK, builds the Mac app and `tablet-gestures` with `swift build`, installs the app and the Krita plugin, and restarts a running app. The Mac app reinstalls the APK on the tablet whenever its hash changes. Krita only loads plugin changes after a restart.
 - **The app is signed with the self-signed "tablet-gestures local signing" certificate** so its Accessibility permission survives rebuilds. Don't switch to ad-hoc signing.
 - **The tablet is a real device the user may be drawing on.** Don't run adb, open apps, or send input while they're testing; ask them to run a test instead. They'll happily draw or gesture on request.
 - **Diagnose from recordings before changing thresholds or logic.** Run the app with `TABLET_BRIDGE_RECORD=<file>` and ask the user to repeat what went wrong. Real recordings are also test fixtures. Most past fixes came from replaying one.

@@ -1,10 +1,10 @@
-// swift-tools-version: 6.3
+// swift-tools-version: 6.4
 
 import PackageDescription
 
 let package = Package(
     name: "tablet-bridge",
-    platforms: [.macOS(.v15)],
+    platforms: [.macOS(.v27)],
     targets: [
         // Pure logic: the wire protocol, gesture recognition and pen mapping. Tested by replaying
         // recorded tablet input.

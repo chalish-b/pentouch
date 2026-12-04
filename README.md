@@ -28,11 +28,11 @@ It's one menu bar app on the Mac. Opening it turns everything on: it waits for t
 scripts/build.sh
 ```
 
-It builds the APK with Android Studio's bundled JDK, then the Mac app with Xcode's `/usr/bin/swift`, because a swiftly toolchain earlier on `PATH` doesn't match the installed SDK. The APK goes inside the Mac app, which installs it on the tablet whenever it changes. If Tablet Bridge is running, the script quits it first and reopens it afterwards.
+It builds the APK with Android Studio's bundled JDK, then the Mac app with `swift build`. The APK goes inside the Mac app, which installs it on the tablet whenever it changes. If Tablet Bridge is running, the script quits it first and reopens it afterwards.
 
 It also copies the Krita plugin into Krita's plugin folder. Enable it once under Settings → Configure Krita → Python Plugin Manager, and restart Krita; after an update to the plugin, restart Krita again.
 
-Tests: `cd mac && /usr/bin/swift test`.
+Tests: `cd mac && swift test`.
 
 To record a live session for tuning or a new fixture, start the app with `TABLET_BRIDGE_RECORD=/path/to/file.txt "$HOME/Applications/Tablet Bridge.app/Contents/MacOS/TabletBridge"`. The recording has every sample from the tablet, and every change of settings, display, connection or area adjusting on the Mac, so it replays through `TabletSession`, the same code the app runs.
 
