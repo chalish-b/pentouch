@@ -6,7 +6,7 @@
 scripts/build.sh
 ```
 
-It needs Xcode and Android Studio. It builds both apps, installs PenTouch to `~/Applications` with the tablet app inside, and copies the Krita plugin into Krita's plugin folder. A running PenTouch is quit first and reopened afterwards, and installs the new tablet app by itself.
+It needs Xcode with Swift 6.3 or later, and Android Studio. It builds both apps, installs PenTouch to `~/Applications` with the tablet app inside, and copies the Krita plugin into Krita's plugin folder. The first time, enable the plugin in Krita's Python Plugin Manager and restart Krita. A running PenTouch is quit first and reopened afterwards, and installs the new tablet app by itself.
 
 The first build makes a self-signed certificate, "PenTouch local signing", and keeps it in your login keychain. macOS asks for your login password to use it: choose Always Allow. Every build is signed with it, because macOS ties the Accessibility permission to the app's signature. macOS lists the certificate as untrusted, which doesn't matter: it only has to stay the same.
 
