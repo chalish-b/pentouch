@@ -1,40 +1,63 @@
 # PenTouch
 
-Turns an Android tablet with a pen (tested on a Samsung tablet with an S Pen) into a screenless drawing tablet for the Mac, over USB. The pen arrives as a real tablet pen, with pressure, tilt, hover and the side button, mapped onto a Mac display. Finger gestures on the tablet work like a trackpad: two-finger tap to undo, three-finger tap to redo, and two-finger pan, pinch and twist.
+Use an Android tablet with a pen as a screenless drawing tablet for your Mac, over USB.
 
-In Settings, the two-, three- and four-finger taps, the side button, and a row of buttons along the tablet's top edge (starting in the top-right corner, tapped with a finger) can each press a shortcut, modifier keys on their own, or a mouse button. Tablet buttons and the side button work like keys: each either holds its binding down for as long as it's held, or presses it once as it goes down, chosen with its Hold checkbox. Shortcuts start as once, and mouse buttons and modifiers alone as held. Finger taps press it and let go at once. Clicking with the pen's tip can be switched off, so the pen only moves the pointer and clicks come from elsewhere, like the keyboard in a rhythm game. The drawing area can be made smaller and moved: Adjust Drawing Area in the menu lets you drag and pinch it on the tablet itself.
+Nothing is mirrored to the tablet. It shows a black screen with an outline of your drawing area and your buttons, and you look at your Mac's display while you draw. Everything is set up on the Mac; the tablet app has no settings.
 
-All of that belongs to a profile, so different apps can have their own taps, buttons, pen settings and drawing area. Switch profiles from the menu or the top of Settings. A new profile starts as a copy of the one in use.
+<!-- Short clip: a hand drawing and gesturing on the tablet beside Krita's canvas panning, zooming and rotating at once -->
 
-Apps that can apply pan, zoom and rotation at once, like on a touchscreen, can ask for the gestures as raw motion instead of trackpad events. The included Krita plugin does that for Krita's canvas.
+## What it does
 
-It's one menu bar app on the Mac. Opening it turns everything on: it waits for the tablet, installs or updates the tablet app, opens it, and connects. Switching it off or quitting closes the tablet app and leaves nothing connected.
+The pen reaches Mac apps as a real tablet pen, with pressure, tilt, hover and the side button. You can also switch off clicking with the pen tip so it only moves the pointer, which is useful for rhythm games like osu! where you click with the keyboard.
 
-## Layout
+Your other hand uses the same tablet. By default, two-finger tap undoes and three-finger tap redoes. Two-finger pan, pinch and twist work like a trackpad in any app that supports trackpad gestures.
 
-- `android/`: the tablet app. A black fullscreen surface that streams every pen and finger sample to the Mac and draws what the Mac tells it to: the outline of the area that maps onto the display, and the buttons. It makes no decisions.
-- `mac/`: a Swift package.
-  - `TabletCore`: the wire protocol, gesture recognition, pen mapping, the settings, the tablet's layout, buttons and area adjusting, and what every binding presses (keys, and mouse buttons through `Pointer`), tied together by `TabletSession`. No macOS input, so it's tested by replaying recorded sessions from `Tests/TabletCoreTests/Fixtures`.
-  - `MacInput`: posts gestures, keys and pointer events as macOS input, as they're given.
-  - `PenTouch`: the menu bar app.
-- `krita/`: a Krita plugin that takes two-finger gestures as raw motion while Krita is the active app, and pans, zooms and rotates the active canvas at once, keeping the image under the fingers.
-- `docs/protocol.md`: the messages between the two apps, and for gesture clients like the Krita plugin.
-- `scripts/build.sh`: builds both apps and installs `~/Applications/PenTouch.app`.
+In Krita, trackpad gestures only pan, zoom or rotate one at a time. PenTouch includes a Krita plugin that takes two-finger motion directly, so you can pan, zoom and rotate the canvas all at once around your fingers, like on a touchscreen.
 
-## Building
+In the Mac app's Settings window, you can bind two-, three- and four-finger taps, the pen's side button, and a row of on-tablet buttons you add yourself. Each can press a keyboard shortcut, modifier keys on their own, or a mouse button. The side button and on-tablet buttons can either hold what they press while you hold them, or press it once.
 
-```
-scripts/build.sh
-```
+<!-- Screenshot: the Settings window -->
 
-It builds the APK with Android Studio's bundled JDK, then the Mac app with `swift build`. The APK goes inside the Mac app, which installs it on the tablet whenever it changes. If PenTouch is running, the script quits it first and reopens it afterwards.
+You can move and resize the drawing area with your fingers right on the tablet. It keeps your display's shape.
 
-It also copies the Krita plugin into Krita's plugin folder. Enable it once under Settings → Configure Krita → Python Plugin Manager, and restart Krita; after an update to the plugin, restart Krita again.
+<!-- Photo or screenshot: the tablet while the drawing area is being adjusted -->
 
-Tests: `cd mac && swift test`.
+All of these settings belong to a profile, so each app or kind of work can have its own setup. You switch profiles by hand from the menu bar.
 
-To record a live session for tuning or a new fixture, start the app with `PENTOUCH_RECORD=/path/to/file.txt "$HOME/Applications/PenTouch.app/Contents/MacOS/PenTouch"`. The recording has every sample from the tablet, and every change of settings, display, connection or area adjusting on the Mac, so it replays through `TabletSession`, the same code the app runs.
+PenTouch is a single menu bar app. Opening it connects to the tablet and puts the tablet app on it by itself; switching it off closes the tablet app and leaves nothing running. Everything runs over USB, with no Wi-Fi, no account, and no internet permission on the tablet app.
 
-## Signing
+## Why it works this way
 
-The app needs the Accessibility permission to send input, and macOS ties that permission to the app's signature. So `build.sh` signs every build with the same self-signed certificate, "PenTouch local signing". It makes the certificate the first time and keeps it in your login keychain. macOS lists it as untrusted, which doesn't matter: it only has to stay the same.
+- Android tablets and Macs only, over USB only. There is a plugin for Krita only, though other apps can connect through the documented protocol.
+- Only fingers press the on-tablet buttons. The pen always draws, even over them.
+- No smoothing and no added delay on the pen.
+- Few settings, and no separate pressure curve, since drawing apps have their own.
+
+## What you need
+
+- macOS 15 or later (the download is for Apple silicon Macs).
+- A tablet with Android 14 or later and an active pen. Tested on one Samsung tablet with an S Pen; others should work, but haven't been tried.
+- `adb`, Google's tool for talking to Android devices over USB. With [Homebrew](https://brew.sh) installed, open Terminal and run `brew install android-platform-tools`.
+- Krita 5, if you want the Krita plugin.
+
+## Installing
+
+1. Install `adb` with Homebrew (`brew install android-platform-tools`).
+2. On your tablet, turn on USB debugging: go to Settings → About tablet → Software information (on Samsung) and tap Build number seven times, then go to Settings → Developer options and turn on USB debugging.
+3. Download PenTouch from the [Releases](https://github.com/chalish-b/pentouch/releases) page, unzip it, and move it to Applications.
+4. The first time you open it, macOS will block it because it isn't notarized by Apple (that requires a paid developer account). Open it once, then go to System Settings → Privacy & Security and click Open Anyway.
+5. Allow PenTouch under Accessibility when asked. It needs that to send pen and key input.
+6. Plug in the tablet and allow USB debugging when the tablet asks. PenTouch installs its tablet app and connects.
+7. For Krita: download the plugin zip from the same Releases page. In Krita, go to Tools → Scripts → Import Python Plugin from File, pick the zip, turn it on when asked, and restart Krita.
+
+To update later, download the new version the same way. The tablet app updates itself on the next connection.
+
+## Development
+
+Building from source, running tests, and recording sessions are covered in [docs/development.md](docs/development.md).
+
+The tablet-to-Mac wire protocol and the local socket protocol for gesture clients (like the Krita plugin) are in [docs/protocol.md](docs/protocol.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE).
