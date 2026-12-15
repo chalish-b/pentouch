@@ -1,4 +1,4 @@
-# Tablet ↔ Mac protocol
+# Tablet and Mac protocol
 
 The Android app is a thin sensor: it reports every pen and finger sample, and the Mac decides what they mean. All recognition, mapping and settings live on the Mac, so tuning never needs a new APK.
 
@@ -14,7 +14,7 @@ Every message is `type: u8`, `length: u16`, then `length` bytes of payload. Numb
 
 Times are Android's `uptime` clock in nanoseconds (`MotionEvent.getEventTimeNanos`), the same clock for pen and fingers. Positions are in pixels of the app's fullscreen view, in its current orientation (always landscape).
 
-## Tablet → Mac
+## Tablet to Mac
 
 ### `hello` (1)
 
@@ -54,7 +54,7 @@ One pen sample. Batched history is sent as separate samples, oldest first.
 | buttons | u8 | bit 0: side button held |
 | tool | u8 | 1 pen tip, 2 eraser |
 
-## Mac → tablet
+## Mac to tablet
 
 ### `layout` (17)
 
@@ -74,11 +74,11 @@ Separate from the tablet link above, this is how Mac apps can take two-finger ge
 
 PenTouch listens on the Unix socket `~/Library/Application Support/PenTouch/gestures.sock` while it runs. Messages both ways are JSON objects, one per line. Positions are global screen points (top-left origin of the main display, as Cocoa's flipped and Qt's global coordinates are).
 
-## Client → PenTouch
+## Client to PenTouch
 
 `{"t": "claim", "on": true}` claims the gestures, `{"t": "claim", "on": false}` gives them back. A client claims while it wants them, typically while its app is active, so gestures in other apps stay trackpad gestures. Claim on events such as the app gaining or losing focus rather than by polling: polling on an app's UI thread competes with its input. When several clients claim, the latest to do so gets them. The choice is made once per touch session, when the first finger lands, and a closed connection drops its claim.
 
-## PenTouch → client
+## PenTouch to client
 
 - `{"t": "begin", "x": …, "y": …}`: a two-finger gesture started, with the point between the fingers.
 - `{"t": "move", "fx": …, "fy": …, "tx": …, "ty": …, "s": …, "r": …}`: the point between the fingers moved from `f` to `t`, the fingers spread by factor `s`, and twisted `r` degrees clockwise. Applied as a touchscreen would, what was under `f` ends up under `t`. If the client falls behind, PenTouch merges the moves it couldn't send yet into one.
