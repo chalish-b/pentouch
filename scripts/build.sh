@@ -19,8 +19,6 @@ echo "Building the Mac app…"
 swift_build=(swift build -c release
     -Xswiftc -Xclang-linker -Xswiftc -isysroot -Xswiftc -Xclang-linker -Xswiftc "$(xcrun --show-sdk-path)")
 (cd "$root/mac" && "${swift_build[@]}" --product TabletBridge)
-# The gestures-only tool that tablet-draw.sh runs beside VirtualTablet.
-(cd "$root/mac" && "${swift_build[@]}" --product tablet-gestures)
 
 # Quit it cleanly first: overwriting a running app's signed binary gets it killed on the spot,
 # which would skip closing the tablet app.

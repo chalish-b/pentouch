@@ -19,11 +19,6 @@ let package = Package(
             name: "TabletBridge",
             dependencies: ["TabletCore", "MacInput"]
         ),
-        // The finger gestures alone, read with `getevent` over adb, to use beside VirtualTablet.
-        .executableTarget(
-            name: "tablet-gestures",
-            dependencies: ["TabletCore", "MacInput"]
-        ),
         .testTarget(
             name: "TabletCoreTests",
             dependencies: ["TabletCore"],

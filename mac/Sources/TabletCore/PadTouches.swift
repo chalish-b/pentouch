@@ -85,10 +85,10 @@ public struct ButtonTouches {
         }
         for finger in frame.fingers {
             if presses[finger.id] != nil {
-                if let p = finger.position { presses[finger.id]!.position = p }
-            } else if watched, !down.contains(finger.id), let p = finger.position,
-                      let i = targets.firstIndex(where: { $0.active && $0.rect.contains(p) }) {
-                var press = Press(button: i, position: p)
+                presses[finger.id]!.position = finger.position
+            } else if watched, !down.contains(finger.id),
+                      let i = targets.firstIndex(where: { $0.active && $0.rect.contains(finger.position) }) {
+                var press = Press(button: i, position: finger.position)
                 if case .button(let binding?) = targets[i].action {
                     if binding.hold {
                         press.held = binding.action
@@ -136,7 +136,7 @@ public struct AreaEditor {
     /// Returns whether the area changed.
     public mutating func process(_ frame: TouchFrame) -> Bool {
         var now: [Int: Point] = [:]
-        for finger in frame.fingers { if let p = finger.position { now[finger.id] = p } }
+        for finger in frame.fingers { now[finger.id] = finger.position }
         defer { previous = frame.canceled ? [:] : now }
         // A finger landing or lifting starts over from where the fingers are now, so the area
         // doesn't jump.

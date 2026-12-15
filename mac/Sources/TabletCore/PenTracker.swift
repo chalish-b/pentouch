@@ -58,7 +58,7 @@ public struct PenTracker {
         guard let mapping else { return [] }
         let location = mapping.screen(sample.position)
         // The top leans away from the direction Android says the pen points. Checked against
-        // VirtualTablet's tilt for the same pen posture.
+        // another tablet driver's tilt for the same pen posture.
         let lean = sin(min(max(sample.tilt, 0), .pi / 2))
         let touchingNow = sample.action == .down || sample.action == .move
         func event(_ kind: PenEvent.Kind) -> PenEvent {

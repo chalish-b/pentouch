@@ -5,9 +5,6 @@ import TabletCore
 /// app with trackpad support pans, zooms and rotates. They go to whatever is under the cursor,
 /// which is wherever the pen last hovered.
 public final class GesturePoster {
-    /// Multipliers on the fingers' own zoom and rotation; negative flips the direction.
-    public var zoomScale = 1.0
-    public var rotateScale = 1.0
     private var scrollRemainder = (x: 0.0, y: 0.0)
     /// For the event being posted.
     private var flags: CGEventFlags = []
@@ -32,12 +29,12 @@ public final class GesturePoster {
             scroll(x: delta.x, y: delta.y)
 
         case .zoomBegan: trackpadGesture(hidZoom, phase: phaseBegan)
-        case .zoom(let scale): trackpadGesture(hidZoom, phase: phaseChanged, zoom: (scale - 1) * zoomScale)
+        case .zoom(let scale): trackpadGesture(hidZoom, phase: phaseChanged, zoom: scale - 1)
         case .zoomEnded: trackpadGesture(hidZoom, phase: phaseEnded)
 
         // The tablet measures clockwise, trackpad rotation is counter-clockwise.
         case .rotateBegan: trackpadGesture(hidRotate, phase: phaseBegan)
-        case .rotate(let degrees): trackpadGesture(hidRotate, phase: phaseChanged, rotate: -degrees * rotateScale)
+        case .rotate(let degrees): trackpadGesture(hidRotate, phase: phaseChanged, rotate: -degrees)
         case .rotateEnded: trackpadGesture(hidRotate, phase: phaseEnded)
         }
     }

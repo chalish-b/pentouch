@@ -1,4 +1,4 @@
-/// A position on the tablet, in the input source's pixels.
+/// A position on the tablet, in the tablet's view pixels.
 public struct Point: Equatable, Sendable {
     public var x: Double
     public var y: Double
@@ -12,11 +12,9 @@ public struct Point: Equatable, Sendable {
 public struct Finger: Equatable, Sendable {
     /// Stays the same while the finger stays down.
     public var id: Int
-    /// Nil until the source knows where the finger is. Raw `getevent` input can report a finger
-    /// before its position; the Android app always knows it.
-    public var position: Point?
+    public var position: Point
 
-    public init(id: Int, position: Point?) {
+    public init(id: Int, position: Point) {
         self.id = id
         self.position = position
     }
@@ -40,11 +38,4 @@ public struct TouchFrame: Equatable, Sendable {
         self.watchedFromStart = watchedFromStart
         self.canceled = canceled
     }
-}
-
-/// Input for the gesture recognizer, from either source.
-public enum TabletInput: Equatable, Sendable {
-    case touch(TouchFrame)
-    /// Any pen activity, and whether the pen is in range (hovering or touching).
-    case pen(inRange: Bool)
 }

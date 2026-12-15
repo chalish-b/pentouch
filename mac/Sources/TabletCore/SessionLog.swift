@@ -70,8 +70,7 @@ public enum SessionLog {
         case .touch(let f):
             let flags = (f.watchedFromStart ? 1 : 0) | (f.canceled ? 2 : 0)
             let fingers = f.fingers.map { finger in
-                let p = finger.position ?? Point(x: .nan, y: .nan)
-                return String(format: "%d:%.1f,%.1f", finger.id, p.x, p.y)
+                String(format: "%d:%.1f,%.1f", finger.id, finger.position.x, finger.position.y)
             }
             return (["touch", String(format: "%.4f", f.time), "flags=\(flags)"] + fingers).joined(separator: " ")
         case .pen(let s):

@@ -17,7 +17,6 @@ It's one menu bar app on the Mac. Opening it turns everything on: it waits for t
   - `TabletCore`: the wire protocol, gesture recognition, pen mapping, the settings, the tablet's layout, buttons and area adjusting, and what every binding presses (keys, and mouse buttons through `Pointer`), tied together by `TabletSession`. No macOS input, so it's tested by replaying recorded sessions from `Tests/TabletCoreTests/Fixtures`.
   - `MacInput`: posts gestures, keys and pointer events as macOS input, as they're given.
   - `TabletBridge`: the menu bar app.
-  - `tablet-gestures`: the finger gestures alone, read with `getevent` over adb, for use beside VirtualTablet (`tablet-draw.sh`).
 - `krita/`: a Krita plugin that takes two-finger gestures as raw motion while Krita is the active app, and pans, zooms and rotates the active canvas at once, keeping the image under the fingers.
 - `docs/protocol.md`: the messages between the two apps, and for gesture clients like the Krita plugin.
 - `scripts/build.sh`: builds both apps and installs `~/Applications/Tablet Bridge.app`.

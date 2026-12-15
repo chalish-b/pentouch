@@ -2,8 +2,6 @@
 
 Turns an Android tablet with a pen into a screenless drawing tablet for the Mac. It's made for drawing while looking at the monitor, mainly in Krita.
 
-VirtualTablet is still installed and used now and then. `tablet-draw.sh` runs it with the `tablet-gestures` tool, which reads gestures with `getevent` and shares the recognizer through `GeteventFrames`. Keep that path working.
-
 ## Decisions to keep
 
 - **The drawing experience comes first.** Pen input must stay immediate and exact, with no smoothing, dead zones or held-back movement, even when that would fix something elsewhere in macOS. For example, a sliding second tap can turn a Finder double-click into a drag, and that's accepted.
@@ -23,13 +21,12 @@ VirtualTablet is still installed and used now and then. `tablet-draw.sh` runs it
 - **Never poll on Krita's UI thread.** Anything the plugin runs there competes with the strokes being drawn: a 100 ms check that searched Krita's widget tree was enough to turn curves into straight segments, with the pen and the mouse alike. React to Qt's signals and events instead, and keep expensive lookups to moments when the user isn't drawing, such as the start of a gesture.
 - **Krita takes one trackpad gesture at a time.** Its shortcut matcher runs one native gesture and drops scrolling while it's active. That's why raw motion and the plugin exist; no tuning of trackpad events fixes it.
 - **Krita's Python API has a quirk in the canvas view position.** `Canvas.setPreferredCenter` and `preferredCenter` convert with zoom only, but Krita applies the value as an offset along the screen's axes, after rotation and mirroring. The plugin therefore corrects the pan in widget coordinates. It pins one image point per gesture, so Krita's snapping of the view to device pixels can't stall slow pans. It also learns the zoom units and the rotation direction from what Krita actually does.
-- **The pen's tilt convention** was matched against VirtualTablet's output for the same pen posture.
+- **The pen's tilt convention** was matched against another tablet driver's output for the same pen posture.
 - **Android reports the pen leaving hover range just before the tip touches down.** The tracker holds hover exits (and lifts) back for a moment, so apps don't see the pen leave and return on every stroke.
-- **Raw `getevent` input has kernel quirks:** positions aren't resent for repeated taps in the same spot, and lifts can be lost. These live only in `GeteventFrames`, never in the recognizer.
 
 ## Working on it
 
-- **Build with `scripts/build.sh`.** Once a change is done and its reviews are settled, run it yourself to install the result, rather than leaving the build to the user. It builds the APK with Android Studio's JDK, builds the Mac app and `tablet-gestures` with `swift build`, installs the app and the Krita plugin, and restarts a running app. The Mac app reinstalls the APK on the tablet whenever its hash changes. Krita only loads plugin changes after a restart.
+- **Build with `scripts/build.sh`.** Once a change is done and its reviews are settled, run it yourself to install the result, rather than leaving the build to the user. It builds the APK with Android Studio's JDK, builds the Mac app with `swift build`, installs the app and the Krita plugin, and restarts a running app. The Mac app reinstalls the APK on the tablet whenever its hash changes. Krita only loads plugin changes after a restart.
 - **The app is signed with the self-signed "tablet-gestures local signing" certificate** so its Accessibility permission survives rebuilds. Don't switch to ad-hoc signing.
 - **The tablet is a real device the user may be drawing on.** Don't run adb, open apps, or send input while they're testing; ask them to run a test instead. They'll happily draw or gesture on request.
 - **Diagnose from recordings before changing thresholds or logic.** Run the app with `TABLET_BRIDGE_RECORD=<file>` and ask the user to repeat what went wrong. Real recordings are also test fixtures. Most past fixes came from replaying one.

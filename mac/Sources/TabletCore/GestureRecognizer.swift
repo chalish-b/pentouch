@@ -1,8 +1,6 @@
 import Foundation
 
-/// A recognised finger gesture. Distances are in the input's pixels: view pixels from the Android
-/// app, or touch-panel pixels in the panel's native (portrait) axes from `getevent`, which
-/// `screenDelta(_:_:rotation:)` turns into on-screen directions.
+/// A recognised finger gesture. Distances are in the tablet's view pixels.
 public enum Gesture: Equatable, Sendable {
     case tap(fingers: Int)
     case panBegan, pan(dx: Double, dy: Double), panEnded
@@ -89,13 +87,6 @@ public struct GestureRecognizer {
     /// No touch session is running, so a change to `config.rawMotion` applies to the next one.
     public var isIdle: Bool { session == nil }
 
-    public mutating func process(_ input: TabletInput) -> [Gesture] {
-        switch input {
-        case .touch(let frame): process(frame)
-        case .pen(let inRange): pen(inRange: inRange)
-        }
-    }
-
     public mutating func pen(inRange: Bool) -> [Gesture] {
         penInRange = inRange
         // The pen showing up ends a finger gesture right away, even while the fingers hold
@@ -122,14 +113,12 @@ public struct GestureRecognizer {
         s.down = down
         s.starts = s.starts.filter { down.contains($0.key) }
         s.maxFingers = max(s.maxFingers, frame.fingers.count)
-        // Fingers count by being down; a position is only needed to follow their movement.
-        var positioned: [Int: Point] = [:]
+        var positions: [Int: Point] = [:]
         for finger in frame.fingers {
-            guard let position = finger.position else { continue }
-            positioned[finger.id] = position
-            let start = s.starts[finger.id] ?? position
+            positions[finger.id] = finger.position
+            let start = s.starts[finger.id] ?? finger.position
             s.starts[finger.id] = start
-            s.maxTravel = max(s.maxTravel, distance(position, start))
+            s.maxTravel = max(s.maxTravel, distance(finger.position, start))
         }
 
         if !s.ignored && (frame.canceled || penInRange) {
@@ -137,7 +126,7 @@ public struct GestureRecognizer {
             out += s.endMotion()
         }
         if !s.ignored {
-            let pair = frame.fingers.count == 2 ? positioned : [:]
+            let pair = frame.fingers.count == 2 ? positions : [:]
             out += s.raw ? rawMotion(&s, pair, at: time) : twoFingerMotion(&s, pair, at: time)
         }
 
@@ -260,17 +249,6 @@ public struct GestureRecognizer {
 }
 
 // MARK: - Geometry
-
-/// Converts a movement measured on the touch panel (always in its native portrait axes) into
-/// on-screen axes for Android's current display rotation (`Surface.ROTATION_*`, 0–3).
-public func screenDelta(_ dx: Double, _ dy: Double, rotation: Int) -> (dx: Double, dy: Double) {
-    switch rotation & 3 {
-    case 1: (dy, -dx)
-    case 2: (-dx, -dy)
-    case 3: (-dy, dx)
-    default: (dx, dy)
-    }
-}
 
 private func distance(_ a: Point, _ b: Point) -> Double { hypot(a.x - b.x, a.y - b.y) }
 

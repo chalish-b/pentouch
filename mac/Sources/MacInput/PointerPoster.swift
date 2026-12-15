@@ -44,7 +44,7 @@ public final class PointerPoster {
         (buttons.contains(.left) ? 1 : 0) | (buttons.contains(.right) ? 2 : 0) | (buttons.contains(.middle) ? 4 : 0)
     }
 
-    // Matches what VirtualTablet sends, which Krita, Photoshop and Clip Studio accept.
+    // Describes a Wacom-style pen, the way drawing tablet drivers do, which Krita, Photoshop and Clip Studio accept.
     private let deviceID: Int64 = 1
     private let wacomPenPointerType: Int64 = 0x0802
     private let capabilities: Int64 = 0x25C7
