@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application
-        android:label="Tablet Bridge"
+        android:label="PenTouch"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
         <!-- Never recreated on configuration changes: the surface just reports its new size. -->
         <activity

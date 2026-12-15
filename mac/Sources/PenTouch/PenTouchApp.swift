@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct TabletBridgeApp: App {
+struct PenTouchApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
@@ -12,7 +12,7 @@ struct TabletBridgeApp: App {
         }
         .menuBarExtraStyle(.window)
 
-        Window("Tablet Bridge Settings", id: SettingsView.windowID) {
+        Window("PenTouch Settings", id: SettingsView.windowID) {
             SettingsView(bridge: delegate.bridge)
         }
         .windowResizability(.contentSize)

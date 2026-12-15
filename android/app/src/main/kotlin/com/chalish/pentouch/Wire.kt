@@ -1,11 +1,11 @@
-package com.chalish.tabletbridge
+package com.chalish.pentouch
 
 import android.graphics.RectF
 import java.nio.ByteBuffer
 
 /** The messages exchanged with the Mac. See docs/protocol.md at the repo root. */
 object Wire {
-    const val SOCKET_NAME = "tabletbridge"
+    const val SOCKET_NAME = "pentouch"
     const val VERSION = 1
 
     // Tablet → Mac

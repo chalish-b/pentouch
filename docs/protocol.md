@@ -4,7 +4,7 @@ The Android app is a thin sensor: it reports every pen and finger sample, and th
 
 ## Transport
 
-The Android app listens on the abstract Unix socket `tabletbridge`. The Mac reaches it over USB with `adb forward tcp:<port> localabstract:tabletbridge` and connects to `127.0.0.1:<port>`. One Mac connection at a time. The app keeps the screen awake only while a Mac is connected, and closes itself when that connection ends; the Mac opens it again with `am start` on its next connection.
+The Android app listens on the abstract Unix socket `pentouch`. The Mac reaches it over USB with `adb forward tcp:<port> localabstract:pentouch` and connects to `127.0.0.1:<port>`. One Mac connection at a time. The app keeps the screen awake only while a Mac is connected, and closes itself when that connection ends; the Mac opens it again with `am start` on its next connection.
 
 adb accepts the TCP connection even before the app listens, then closes it. So the Mac treats a connection as established only once it has received `hello`, and retries otherwise.
 
@@ -70,18 +70,18 @@ What the tablet shows: the outline of the part of the view that maps onto the Ma
 
 # Gesture clients
 
-Separate from the tablet link above, this is how Mac apps can take two-finger gestures as raw motion. By default Tablet Bridge sends gestures to every app as trackpad events: scrolling, pinching and rotating, one at a time. Trackpad events can't carry all three at once around a point, so an app that can apply them itself connects here and claims the gestures. While it holds a claim, each new two-finger gesture goes to it as raw motion instead of as trackpad events, panning, zooming and rotating at once around the point between the fingers. Tablet Bridge knows nothing about which apps those are.
+Separate from the tablet link above, this is how Mac apps can take two-finger gestures as raw motion. By default PenTouch sends gestures to every app as trackpad events: scrolling, pinching and rotating, one at a time. Trackpad events can't carry all three at once around a point, so an app that can apply them itself connects here and claims the gestures. While it holds a claim, each new two-finger gesture goes to it as raw motion instead of as trackpad events, panning, zooming and rotating at once around the point between the fingers. PenTouch knows nothing about which apps those are.
 
-Tablet Bridge listens on the Unix socket `~/Library/Application Support/Tablet Bridge/gestures.sock` while it runs. Messages both ways are JSON objects, one per line. Positions are global screen points (top-left origin of the main display, as Cocoa's flipped and Qt's global coordinates are).
+PenTouch listens on the Unix socket `~/Library/Application Support/PenTouch/gestures.sock` while it runs. Messages both ways are JSON objects, one per line. Positions are global screen points (top-left origin of the main display, as Cocoa's flipped and Qt's global coordinates are).
 
-## Client → Tablet Bridge
+## Client → PenTouch
 
 `{"t": "claim", "on": true}` claims the gestures, `{"t": "claim", "on": false}` gives them back. A client claims while it wants them, typically while its app is active, so gestures in other apps stay trackpad gestures. Claim on events such as the app gaining or losing focus rather than by polling: polling on an app's UI thread competes with its input. When several clients claim, the latest to do so gets them. The choice is made once per touch session, when the first finger lands, and a closed connection drops its claim.
 
-## Tablet Bridge → client
+## PenTouch → client
 
 - `{"t": "begin", "x": …, "y": …}`: a two-finger gesture started, with the point between the fingers.
-- `{"t": "move", "fx": …, "fy": …, "tx": …, "ty": …, "s": …, "r": …}`: the point between the fingers moved from `f` to `t`, the fingers spread by factor `s`, and twisted `r` degrees clockwise. Applied as a touchscreen would, what was under `f` ends up under `t`. If the client falls behind, Tablet Bridge merges the moves it couldn't send yet into one.
+- `{"t": "move", "fx": …, "fy": …, "tx": …, "ty": …, "s": …, "r": …}`: the point between the fingers moved from `f` to `t`, the fingers spread by factor `s`, and twisted `r` degrees clockwise. Applied as a touchscreen would, what was under `f` ends up under `t`. If the client falls behind, PenTouch merges the moves it couldn't send yet into one.
 - `{"t": "end"}`: the fingers lifted, or the pen came into range.
 
 Finger taps (undo and redo, unless set otherwise) do what they're bound to as usual, claimed or not.

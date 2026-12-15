@@ -3,13 +3,13 @@ plugins {
 }
 
 android {
-    namespace = "com.chalish.tabletbridge"
+    namespace = "com.chalish.pentouch"
     compileSdk {
         version = release(37)
     }
 
     defaultConfig {
-        applicationId = "com.chalish.tabletbridge"
+        applicationId = "com.chalish.pentouch"
         minSdk = 34
         // Kept at 35: from 36 on, Android ignores orientation locks on large screens, and the
         // drawing surface must stay landscape to match the monitor.

@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Tablet Bridge"
+rootProject.name = "PenTouch"
 include(":app")

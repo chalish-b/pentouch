@@ -1,4 +1,4 @@
-package com.chalish.tabletbridge
+package com.chalish.pentouch
 
 import android.app.Activity
 import android.os.Bundle

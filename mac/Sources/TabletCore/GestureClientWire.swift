@@ -1,6 +1,6 @@
 import Foundation
 
-/// Messages between Tablet Bridge and gesture clients, apps that take two-finger gestures as raw
+/// Messages between PenTouch and gesture clients, apps that take two-finger gestures as raw
 /// motion: JSON objects, one per line, positions in global screen points. See "Gesture clients"
 /// in docs/protocol.md.
 public enum GestureClientWire {

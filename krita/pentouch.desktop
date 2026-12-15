@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Service
+ServiceTypes=Krita/PythonPlugin
+X-KDE-Library=pentouch
+X-Python-2-Compatible=false
+Name=PenTouch
+Comment=Pan, zoom and rotate the canvas together with two fingers on the PenTouch tablet, like on a touchscreen

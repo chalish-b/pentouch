@@ -60,7 +60,7 @@ public struct PenSample: Equatable, Sendable {
 
 public enum Wire {
     public static let version = 1
-    public static let socketName = "tabletbridge"
+    public static let socketName = "pentouch"
 
     static let hello: UInt8 = 1
     static let touch: UInt8 = 2

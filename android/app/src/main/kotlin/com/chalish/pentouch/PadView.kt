@@ -1,4 +1,4 @@
-package com.chalish.tabletbridge
+package com.chalish.pentouch
 
 import android.content.Context
 import android.graphics.Canvas

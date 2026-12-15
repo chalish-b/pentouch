@@ -8,11 +8,11 @@ struct MenuView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Tablet Bridge").font(.headline)
+                    Text("PenTouch").font(.headline)
                     Text(statusText).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Toggle("Tablet Bridge", isOn: $bridge.isOn)
+                Toggle("PenTouch", isOn: $bridge.isOn)
                     .toggleStyle(.switch)
                     .labelsHidden()
             }
@@ -26,7 +26,7 @@ struct MenuView: View {
 
             if !bridge.accessibilityTrusted {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Allow Tablet Bridge under Accessibility so the pen and gestures can control the Mac.")
+                    Text("Allow PenTouch under Accessibility so the pen and gestures can control the Mac.")
                         .font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                     Button("Open Accessibility Settings") { bridge.openAccessibilitySettings() }

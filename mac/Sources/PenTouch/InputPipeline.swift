@@ -6,7 +6,7 @@ import TabletCore
 /// feeds it, records what it's fed, posts what it returns, and runs its timers. All of it runs on
 /// one high-priority queue, in the order the samples arrive.
 final class InputPipeline: @unchecked Sendable {
-    let queue = DispatchQueue(label: "TabletBridge.input", qos: .userInteractive)
+    let queue = DispatchQueue(label: "PenTouch.input", qos: .userInteractive)
 
     /// The current connection.
     private struct Connection {
@@ -39,9 +39,9 @@ final class InputPipeline: @unchecked Sendable {
     private let flashDuration = 0.15
 
     init() {
-        // TABLET_BRIDGE_RECORD=<file> records every sample, and every change of settings, display,
+        // PENTOUCH_RECORD=<file> records every sample, and every change of settings, display,
         // connection or area adjusting, in the session log format, for tuning and test fixtures.
-        if let path = ProcessInfo.processInfo.environment["TABLET_BRIDGE_RECORD"] {
+        if let path = ProcessInfo.processInfo.environment["PENTOUCH_RECORD"] {
             FileManager.default.createFile(atPath: path, contents: nil)
             recording = FileHandle(forWritingAtPath: path)
         }

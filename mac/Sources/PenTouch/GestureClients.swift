@@ -4,13 +4,13 @@ import TabletCore
 
 /// Apps that apply two-finger gestures themselves. By default every app gets gestures as trackpad
 /// events, which carry pan, zoom and rotation separately. An app that can do better, like Krita
-/// with the Tablet Bridge plugin, connects here and claims the gestures while it wants them; then
+/// with the PenTouch plugin, connects here and claims the gestures while it wants them; then
 /// the fingers come to it as raw motion instead, panning, zooming and rotating at once. The bridge
 /// knows nothing about which apps those are.
 ///
 /// See "Gesture clients" in docs/protocol.md. Everything runs on `queue`.
 final class GestureClients: @unchecked Sendable {
-    static let socketPath = NSHomeDirectory() + "/Library/Application Support/Tablet Bridge/gestures.sock"
+    static let socketPath = NSHomeDirectory() + "/Library/Application Support/PenTouch/gestures.sock"
 
     private let queue: DispatchQueue
     private var listener: NWListener?

@@ -1,7 +1,0 @@
-[Desktop Entry]
-Type=Service
-ServiceTypes=Krita/PythonPlugin
-X-KDE-Library=tabletbridge
-X-Python-2-Compatible=false
-Name=Tablet Bridge
-Comment=Pan, zoom and rotate the canvas together with two fingers on the Tablet Bridge tablet, like on a touchscreen

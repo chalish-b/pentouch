@@ -3,7 +3,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "tablet-bridge",
+    name: "pentouch",
     platforms: [.macOS(.v15)],
     targets: [
         // Pure logic: the wire protocol, gesture recognition and pen mapping. Tested by replaying
@@ -16,7 +16,7 @@ let package = Package(
         ),
         // The menu bar app: runs the Android app over adb and drives the pen and gestures.
         .executableTarget(
-            name: "TabletBridge",
+            name: "PenTouch",
             dependencies: ["TabletCore", "MacInput"]
         ),
         .testTarget(

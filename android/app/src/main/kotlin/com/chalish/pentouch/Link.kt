@@ -1,4 +1,4 @@
-package com.chalish.tabletbridge
+package com.chalish.pentouch
 
 import android.net.LocalServerSocket
 import android.net.LocalSocket
@@ -128,5 +128,5 @@ object Link {
     }
 
     private val STOP = ByteArray(0)
-    private const val TAG = "TabletBridge"
+    private const val TAG = "PenTouch"
 }

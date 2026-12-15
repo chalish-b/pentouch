@@ -123,7 +123,7 @@ final class Bridge {
     /// From switching on until the session's teardown has finished.
     private var session: Task<Void, Never>?
 
-    private static let package = "com.chalish.tabletbridge"
+    private static let package = "com.chalish.pentouch"
 
     init() {
         let defaults = UserDefaults.standard
@@ -388,7 +388,7 @@ final class Bridge {
 
     /// Installs the tablet app bundled with this one, unless the tablet already has the same APK.
     private func installIfChanged(_ device: Adb) async throws {
-        guard let apk = Bundle.main.url(forResource: "TabletBridge", withExtension: "apk"),
+        guard let apk = Bundle.main.url(forResource: "PenTouch", withExtension: "apk"),
               let data = try? Data(contentsOf: apk) else {
             throw Adb.Failure(description: "The tablet app is missing from this app's bundle. Rebuild with scripts/build.sh.")
         }

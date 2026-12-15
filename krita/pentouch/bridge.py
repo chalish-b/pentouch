@@ -1,9 +1,9 @@
-"""Pans, zooms and rotates Krita's canvas with two fingers on the Tablet Bridge tablet, all at once,
+"""Pans, zooms and rotates Krita's canvas with two fingers on the PenTouch tablet, all at once,
 the way a touchscreen does.
 
-Tablet Bridge sends gestures to every app as trackpad events, and Krita only takes one trackpad
-gesture at a time: a pinch can't also pan or rotate. So this plugin connects to Tablet Bridge as a
-gesture client and claims the gestures while Krita is the active app. Tablet Bridge then sends the
+PenTouch sends gestures to every app as trackpad events, and Krita only takes one trackpad
+gesture at a time: a pinch can't also pan or rotate. So this plugin connects to PenTouch as a
+gesture client and claims the gestures while Krita is the active app. PenTouch then sends the
 fingers' motion here instead of trackpad events, and each frame moves the active canvas so that the
 image point under the fingers stays under them, wherever the cursor is. With another app in front,
 gestures stay ordinary trackpad gestures.
@@ -11,7 +11,7 @@ gestures stay ordinary trackpad gestures.
 Nothing here runs while the user draws: the claim only changes when Krita gains or loses focus, so
 there's nothing to poll. Work on Krita's UI thread competes with the strokes being drawn.
 
-The protocol is in docs/protocol.md of the Tablet Bridge repo ("Gesture clients"): JSON lines over
+The protocol is in docs/protocol.md of the PenTouch repo ("Gesture clients"): JSON lines over
 a Unix socket, positions in global screen points.
 """
 
@@ -24,12 +24,12 @@ from PyQt5.QtCore import QObject, QPoint, QPointF, Qt, QTimer
 from PyQt5.QtNetwork import QLocalSocket
 from PyQt5.QtWidgets import QApplication, QMdiArea, QWidget
 
-SOCKET_PATH = os.path.expanduser("~/Library/Application Support/Tablet Bridge/gestures.sock")
+SOCKET_PATH = os.path.expanduser("~/Library/Application Support/PenTouch/gestures.sock")
 CANVAS_CLASSES = {"KisOpenGLCanvas2", "KisQPainterCanvas"}
 RECONNECT_MS = 2000
 
 
-class TabletBridgeExtension(Extension):
+class PenTouchExtension(Extension):
     def __init__(self, parent):
         super().__init__(parent)
         self.client = None
@@ -42,7 +42,7 @@ class TabletBridgeExtension(Extension):
 
 
 class Client(QObject):
-    """The connection to Tablet Bridge, kept up while Krita runs."""
+    """The connection to PenTouch, kept up while Krita runs."""
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -83,7 +83,7 @@ class Client(QObject):
             self.socket.connectToServer(SOCKET_PATH)
 
     def _retry(self, *_):
-        # Tablet Bridge isn't running, or quit: try again quietly in a moment. Nothing half-read
+        # PenTouch isn't running, or quit: try again quietly in a moment. Nothing half-read
         # from the old connection may run into the next one.
         self.buffer = b""
         self.view = self.widget = self.pinned = self.held = None

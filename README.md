@@ -1,4 +1,4 @@
-# Tablet Bridge
+# PenTouch
 
 Turns an Android tablet with a pen (tested on a Samsung tablet with an S Pen) into a screenless drawing tablet for the Mac, over USB. The pen arrives as a real tablet pen, with pressure, tilt, hover and the side button, mapped onto a Mac display. Finger gestures on the tablet work like a trackpad: two-finger tap to undo, three-finger tap to redo, and two-finger pan, pinch and twist.
 
@@ -16,10 +16,10 @@ It's one menu bar app on the Mac. Opening it turns everything on: it waits for t
 - `mac/`: a Swift package.
   - `TabletCore`: the wire protocol, gesture recognition, pen mapping, the settings, the tablet's layout, buttons and area adjusting, and what every binding presses (keys, and mouse buttons through `Pointer`), tied together by `TabletSession`. No macOS input, so it's tested by replaying recorded sessions from `Tests/TabletCoreTests/Fixtures`.
   - `MacInput`: posts gestures, keys and pointer events as macOS input, as they're given.
-  - `TabletBridge`: the menu bar app.
+  - `PenTouch`: the menu bar app.
 - `krita/`: a Krita plugin that takes two-finger gestures as raw motion while Krita is the active app, and pans, zooms and rotates the active canvas at once, keeping the image under the fingers.
 - `docs/protocol.md`: the messages between the two apps, and for gesture clients like the Krita plugin.
-- `scripts/build.sh`: builds both apps and installs `~/Applications/Tablet Bridge.app`.
+- `scripts/build.sh`: builds both apps and installs `~/Applications/PenTouch.app`.
 
 ## Building
 
@@ -27,17 +27,17 @@ It's one menu bar app on the Mac. Opening it turns everything on: it waits for t
 scripts/build.sh
 ```
 
-It builds the APK with Android Studio's bundled JDK, then the Mac app with `swift build`. The APK goes inside the Mac app, which installs it on the tablet whenever it changes. If Tablet Bridge is running, the script quits it first and reopens it afterwards.
+It builds the APK with Android Studio's bundled JDK, then the Mac app with `swift build`. The APK goes inside the Mac app, which installs it on the tablet whenever it changes. If PenTouch is running, the script quits it first and reopens it afterwards.
 
 It also copies the Krita plugin into Krita's plugin folder. Enable it once under Settings → Configure Krita → Python Plugin Manager, and restart Krita; after an update to the plugin, restart Krita again.
 
 Tests: `cd mac && swift test`.
 
-To record a live session for tuning or a new fixture, start the app with `TABLET_BRIDGE_RECORD=/path/to/file.txt "$HOME/Applications/Tablet Bridge.app/Contents/MacOS/TabletBridge"`. The recording has every sample from the tablet, and every change of settings, display, connection or area adjusting on the Mac, so it replays through `TabletSession`, the same code the app runs.
+To record a live session for tuning or a new fixture, start the app with `PENTOUCH_RECORD=/path/to/file.txt "$HOME/Applications/PenTouch.app/Contents/MacOS/PenTouch"`. The recording has every sample from the tablet, and every change of settings, display, connection or area adjusting on the Mac, so it replays through `TabletSession`, the same code the app runs.
 
 ## Signing
 
-The app needs the Accessibility permission to send input. macOS ties that permission to the app's signature, and an unsigned or ad-hoc signed app looks like a new app after every rebuild. So `build.sh` signs it with a self-signed certificate called "tablet-gestures local signing" in the login keychain. Its private key is only usable by `codesign`. To recreate it on another Mac:
+The app needs the Accessibility permission to send input. macOS ties that permission to the app's signature, and an unsigned or ad-hoc signed app looks like a new app after every rebuild. So `build.sh` signs it with a self-signed certificate called "PenTouch local signing" in the login keychain. Its private key is only usable by `codesign`. To recreate it on another Mac:
 
 ```
 cat > cert.conf <<'EOF'
@@ -46,14 +46,14 @@ distinguished_name = dn
 x509_extensions = ext
 prompt = no
 [dn]
-CN = tablet-gestures local signing
+CN = PenTouch local signing
 [ext]
 basicConstraints = critical,CA:false
 keyUsage = critical,digitalSignature
 extendedKeyUsage = critical,codeSigning
 EOF
 /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 7300 -config cert.conf
-/usr/bin/openssl pkcs12 -export -inkey key.pem -in cert.pem -name "tablet-gestures local signing" -out id.p12 -passout pass:temp
+/usr/bin/openssl pkcs12 -export -inkey key.pem -in cert.pem -name "PenTouch local signing" -out id.p12 -passout pass:temp
 security import id.p12 -k ~/Library/Keychains/login.keychain-db -P temp -T /usr/bin/codesign
 ```
 

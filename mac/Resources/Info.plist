@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>com.chalish.tabletbridge</string>
+	<string>com.chalish.pentouch</string>
 	<key>CFBundleName</key>
-	<string>Tablet Bridge</string>
+	<string>PenTouch</string>
 	<key>CFBundleDisplayName</key>
-	<string>Tablet Bridge</string>
+	<string>PenTouch</string>
 	<key>CFBundleExecutable</key>
-	<string>TabletBridge</string>
+	<string>PenTouch</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
