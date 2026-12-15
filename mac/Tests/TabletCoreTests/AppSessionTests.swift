@@ -12,7 +12,7 @@ import Testing
 /// - 35150–35152 pinches, 35152–35155 twists
 /// - 35156–35165 strokes with the palm resting on the screen
 ///
-/// It predates Mac-side lines in recordings, so it replays through `TabletSession` as connected
+/// It holds only what the tablet sent, so it replays through `TabletSession` as connected
 /// to a 2560×1440 display with the default settings.
 struct AppSessionTests {
     var gestures: [(time: Double, gesture: Gesture)] = []

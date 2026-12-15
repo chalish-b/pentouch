@@ -1,33 +1,45 @@
 # PenTouch
 
-Turns an Android tablet with a pen into a screenless drawing tablet for the Mac. It's made for drawing while looking at the monitor, mainly in Krita.
+Turns an Android tablet with a pen into a screenless drawing tablet for the Mac, over USB. You look at the monitor while one hand draws with the pen, and the other uses finger gestures and buttons on the same tablet. It's made for drawing every day, mainly in Krita, and it's opinionated on purpose: Android and macOS only, USB only, and a plugin for Krita only.
 
-## Decisions to keep
+If `AGENTS.local.md` exists, read it too. It holds the maintainer's own setup and working habits, and isn't in the repo.
 
-- **The drawing experience comes first.** Pen input must stay immediate and exact, with no smoothing, dead zones or held-back movement, even when that would fix something elsewhere in macOS. For example, a sliding second tap can turn a Finder double-click into a drag, and that's accepted.
-- **The Android app is a thin sensor.** It reports every sample and decides nothing, so tuning never needs a new APK. It keeps `targetSdk` 35 because from 36 on, Android ignores orientation locks on large screens. The S Pen's own hover pointer must stay visible on the tablet; the user asked for it.
-- **No app-specific code in the bridge.** Gestures go to every app as trackpad events. Apps that can do better connect as gesture clients and claim raw motion (see `docs/protocol.md`). The user rejected the bridge checking which app is in front, and rejected special cases for named apps. App knowledge belongs in that app's plugin.
-- **Raw motion pivots around the fingers, not the cursor.** It starts as soon as the touch can't be a tap, with no rotation snapping or extra thresholds. Add those only if the user asks after using it. In Krita, a gesture that begins with the fingers beyond the canvas's edge pivots around the nearest point on the canvas, set once per gesture so pans still follow the fingers past the edge.
-- **The Krita plugin claims the gestures whenever Krita is the active app, wherever the cursor is.** Two-finger gestures always move the active canvas, over dockers too; the user doesn't want to scroll dockers with fingers. This replaced claiming only while the cursor was over a canvas.
-- **Tablet buttons are pressed by fingers only.** The pen always draws, even over the button row; the user turned down pen presses. The row sits at the tablet's top-right corner and grows leftwards, and the only layout setting is the list of buttons.
-- **Every binding acts like a key, whatever it's bound to.** A shortcut, modifiers on their own and a mouse button all behave the same way. Each tablet button and the side button either holds its binding down from press to release, so keeping the finger or button down holds it and a held shortcut repeats, or presses it once as the button goes down. The user picks per binding with its Hold checkbox, for any kind of action. Shortcuts with a key start as once, since most are one-off commands like undo; mouse buttons and modifiers alone start as held, since holding is their point. Picking another action resets the choice to that action's default. Finger taps are always once, since they're only recognized as the fingers lift, and the tip always holds. Holding everything was tried first and kept as the held mode; the user added once after real use showed most shortcuts are one-off. Don't add other modes, or special cases for particular keys or mouse buttons. Several inputs pressing the same key or mouse button share it as one real key: it goes down with the first and stays down until the last lets go. The tip and a side button both on Left Click hold one click, and two bindings sharing Shift keep it down for each other. Every press of a shortcut still does it, as a held key repeats. Don't build palm rejection, delays or other guards for button presses before a real problem shows up in use: the row is far from the drawing hand, and in the user's testing, finger presses don't even register while the pen hovers.
-- **What apps receive from the pen follows the physical pen.** Position, pressure, tilt and contact always come from the pen itself; settings and bindings only decide which key or mouse button gets pressed. That logic lives in `TabletCore`, where it's tested (`PenTracker` for the pen, `Keyboard` and `Pointer` for what's held), and `MacInput` only translates it into macOS events.
-- **"Off" leaves nothing behind.** Off, Quit and SIGTERM close the tablet app, remove the port forward, and stop adb's server only if PenTouch started it. The user doesn't want background services, launch agents or anything always on. One switch, in one app.
-- **Profiles are switched by hand.** Each profile holds all the settings (taps, pen, tablet buttons, drawing area); only the device and display are global. None is special: "Default" is just the first one, and the only rule is that one always exists. New profiles copy the selected one. Switching from the front app was deferred, not rejected (see `TODO.md`). `Bridge` refuses profile changes while the area is being adjusted, since Done saves the area into whichever profile is selected then.
-- **Settings stay minimal.** The gesture speed sliders and the gestures-together switch were removed as unneeded. Don't add settings speculatively.
+## Principles
 
-## Things learned the hard way
+- **The drawing experience comes first.** Pen input stays immediate and exact, with no smoothing, dead zones or held-back movement, even when that would fix something elsewhere in macOS. For example, a sliding second tap can turn a Finder double-click into a drag, and that's accepted.
+- **The Android app is a thin sensor.** It reports every sample and decides nothing, so everything is set up on the Mac and tuning never needs a new APK. The pen's own hover pointer stays visible on the tablet.
+- **No app-specific code in the bridge.** It doesn't check which app is in front and has no special cases for named apps. Gestures go to every app as trackpad events, and an app that can do better connects as a gesture client and claims raw motion (see `docs/protocol.md`). What's specific to an app belongs in that app's plugin.
+- **What apps receive from the pen follows the physical pen.** Position, pressure, tilt and contact always come from the pen itself. Settings and bindings only decide which key or mouse button gets pressed.
+- **"Off" leaves nothing behind.** Off, Quit and SIGTERM close the tablet app, remove the port forward, and stop adb's server if PenTouch started it. There are no background services or launch agents: one switch, in one app.
+- **Settings stay minimal.** Don't add one speculatively. Gesture speed sliders existed and were removed as unneeded.
 
-- **Never poll on Krita's UI thread.** Anything the plugin runs there competes with the strokes being drawn: a 100 ms check that searched Krita's widget tree was enough to turn curves into straight segments, with the pen and the mouse alike. React to Qt's signals and events instead, and keep expensive lookups to moments when the user isn't drawing, such as the start of a gesture.
-- **Krita takes one trackpad gesture at a time.** Its shortcut matcher runs one native gesture and drops scrolling while it's active. That's why raw motion and the plugin exist; no tuning of trackpad events fixes it.
-- **Krita's Python API has a quirk in the canvas view position.** `Canvas.setPreferredCenter` and `preferredCenter` convert with zoom only, but Krita applies the value as an offset along the screen's axes, after rotation and mirroring. The plugin therefore corrects the pan in widget coordinates. It pins one image point per gesture, so Krita's snapping of the view to device pixels can't stall slow pans. It also learns the zoom units and the rotation direction from what Krita actually does.
-- **The pen's tilt convention** was matched against another tablet driver's output for the same pen posture.
-- **Android reports the pen leaving hover range just before the tip touches down.** The tracker holds hover exits (and lifts) back for a moment, so apps don't see the pen leave and return on every stroke.
+## Gestures
+
+- **Raw motion pivots around the fingers, not the cursor**, and starts as soon as the touch can't be a tap. It has no rotation snapping or extra thresholds, because it should feel like a touchscreen.
+- **In Krita, two-finger gestures always move the active canvas**, wherever the cursor is, over dockers too. Scrolling dockers with the fingers isn't a goal. A gesture that begins beyond the canvas's edge pivots around the nearest point on the canvas, set once per gesture, so pans still follow the fingers past the edge.
+
+## Buttons and bindings
+
+- **Tablet buttons are pressed by fingers only.** The pen always draws, even over the button row. The row starts at the tablet's top-right corner and grows leftwards, and the only layout setting is the list of buttons.
+- **Every binding acts like a key, whatever it's bound to:** a shortcut, modifiers on their own, or a mouse button. A button either holds its binding down until it's let go of, or presses it once as it goes down, chosen with its Hold checkbox. Don't add other modes, or special cases for particular keys or mouse buttons.
+- **Defaults follow what an action is for.** Shortcuts start as once, since most are one-off commands like undo. Mouse buttons and modifiers alone start as held, since holding is their point. Finger taps are always once, because they're only recognized as the fingers lift, and the pen's tip always holds.
+- **Inputs that press the same key or mouse button share it as one real key.** It goes down with the first and stays down until the last lets go. Each press of a shortcut still does it.
+- **No guards for button presses** (palm rejection, delays) until a real problem shows up in use. The row is far from the drawing hand, so there's been nothing to guard against.
+
+## Profiles
+
+- **Each profile holds all the settings;** only the device and the display are global. None is special: "Default" is just the first one, and the only rule is that one always exists.
+- **Profiles are switched by hand.** Switching with the front app is a possible follow-up, not a rejected idea.
+
+## Krita
+
+- **Never poll on Krita's UI thread.** Anything the plugin runs there competes with the strokes being drawn: a check every 100 ms was enough to turn curves into straight segments, with the pen and the mouse alike. React to Qt's signals and events instead, and keep expensive lookups to moments when nobody is drawing, such as the start of a gesture.
+- **Krita takes one trackpad gesture at a time** and drops scrolling during it. That's why raw motion and the plugin exist, and no tuning of trackpad events fixes it.
+- **Krita only loads plugin changes after a restart.**
 
 ## Working on it
 
-- **Build with `scripts/build.sh`.** Once a change is done and its reviews are settled, run it yourself to install the result, rather than leaving the build to the user. It builds the APK with Android Studio's JDK, builds the Mac app with `swift build`, installs the app and the Krita plugin, and restarts a running app. The Mac app reinstalls the APK on the tablet whenever its hash changes. Krita only loads plugin changes after a restart.
-- **The app is signed with the self-signed "PenTouch local signing" certificate** so its Accessibility permission survives rebuilds. Don't switch to ad-hoc signing.
-- **The tablet is a real device the user may be drawing on.** Don't run adb, open apps, or send input while they're testing; ask them to run a test instead. They'll happily draw or gesture on request.
-- **Diagnose from recordings before changing thresholds or logic.** Run the app with `PENTOUCH_RECORD=<file>` and ask the user to repeat what went wrong. Real recordings are also test fixtures. Most past fixes came from replaying one.
-- **Review before handing work over.** The user tests only after reviews are settled, not while they run.
+- **The tablet is a real device someone may be drawing on.** Don't run adb, open apps or send input without asking.
+- **Diagnose from recordings before changing thresholds or logic.** Run the app with `PENTOUCH_RECORD=<file>` and have the person repeat what went wrong. The recording replays through the same code the app runs, and can become a test fixture.
+- **Keep the same signing certificate between builds, and don't switch to ad-hoc signing.** macOS ties the Accessibility permission to the signature, so a new one means allowing the app again.
+- **`targetSdk` stays at 35.** From 36 on, Android ignores orientation locks on large screens.

@@ -153,26 +153,13 @@ final class Bridge {
         }
     }
 
-    /// The saved profiles. Settings saved before there were profiles become the first one, which is
-    /// saved straight away so it keeps its id. The old settings stay where they were, for an older
-    /// build to read.
+    /// The saved profiles, or a first one with the default settings.
     private static func loadProfiles(_ defaults: UserDefaults) -> Profiles {
-        if let saved = defaults.data(forKey: "profiles") {
-            if let profiles = try? JSONDecoder().decode(Profiles.self, from: saved) { return profiles }
-            // Kept aside rather than overwritten at the next change, in case a later version can
-            // read it.
-            defaults.set(saved, forKey: "unreadableProfiles")
-        }
-        var profiles = Profiles()
-        if let saved = defaults.data(forKey: "settings") {
-            if let settings = try? JSONDecoder().decode(PadSettings.self, from: saved) {
-                profiles = Profiles(settings: settings)
-            } else {
-                defaults.set(saved, forKey: "unreadableSettings")
-            }
-        }
-        if let data = try? JSONEncoder().encode(profiles) { defaults.set(data, forKey: "profiles") }
-        return profiles
+        guard let saved = defaults.data(forKey: "profiles") else { return Profiles() }
+        if let profiles = try? JSONDecoder().decode(Profiles.self, from: saved) { return profiles }
+        // Kept aside rather than overwritten at the next change, in case a later version can read it.
+        defaults.set(saved, forKey: "unreadableProfiles")
+        return Profiles()
     }
 
     // MARK: - Displays

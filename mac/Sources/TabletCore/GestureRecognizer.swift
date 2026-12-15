@@ -56,7 +56,7 @@ public struct GestureConfig: Sendable {
     /// "Recent" for `dominance`: judging only the last moment of movement lets the fingers pan and
     /// then pinch without lifting. The movement in that window must also be at least `recentMinimum`
     /// input pixels, so drift that builds up during a long pan can't start anything once it stops.
-    /// Keep that minimum low: 8 px in 0.3 s is about 2.7 mm/s on the 249 ppi tablet, so even a
+    /// Keep that minimum low: 8 px in 0.3 s is about 2.7 mm/s on a 249 ppi tablet, so even a
     /// deliberately slow drag clears it.
     public var recentWindow = 0.3
     public var recentMinimum = 8.0

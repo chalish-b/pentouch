@@ -360,8 +360,7 @@ func bindingsPressedOnceLetGoAtOnce(action: PadAction) {
 }
 
 /// Shortcuts start out pressed once; mouse buttons and modifiers alone, held. Choosing another
-/// action starts it out as that action does, and settings saved before the choice existed load
-/// with the defaults.
+/// action starts it out as that action does.
 @Test func bindingsHoldAsTheirActionDoesByDefault() throws {
     let shift = PadAction.shortcut(Shortcut(keyCode: 0x38, modifiers: [.shift], key: ""))
     #expect(!PadButton(action: flip).binding.hold && PadButton(action: shift).binding.hold && PadButton(action: .click(.left)).binding.hold)
@@ -375,10 +374,6 @@ func bindingsPressedOnceLetGoAtOnce(action: PadAction) {
     s.penButton.hold = true
     s.penButton.action = .shortcut(.undo)
     #expect(s.penButton.hold)
-    let old = #"{"penButton": {"shortcut": {"keyCode": 6, "modifiers": 8, "key": "Z"}}, "#
-        + #""buttons": [{"id": "\#(UUID().uuidString)", "label": "", "action": {"shortcut": {"keyCode": 56, "modifiers": 4, "key": ""}}}]}"#
-    let loaded = try JSONDecoder().decode(PadSettings.self, from: Data(old.utf8))
-    #expect(!loaded.penButton.hold && loaded.buttons[0].binding.hold)
     #expect(try JSONDecoder().decode(PadSettings.self, from: JSONEncoder().encode(s)) == s)
 }
 

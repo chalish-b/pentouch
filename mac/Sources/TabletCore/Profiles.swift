@@ -25,8 +25,7 @@ public struct Profiles: Codable, Hashable, Sendable {
     public private(set) var all: [Profile]
     public private(set) var selectedID: UUID
 
-    /// One profile, named "Default", with these settings: what a first launch starts with, and
-    /// what settings saved before there were profiles become.
+    /// One profile, named "Default", with these settings: what a first launch starts with.
     public init(settings: PadSettings = PadSettings()) {
         let profile = Profile(name: "Default", settings: settings)
         all = [profile]

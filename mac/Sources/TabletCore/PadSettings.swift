@@ -112,11 +112,10 @@ public struct PadBinding: Hashable, Sendable {
 extension PadBinding: Codable {
     private enum CodingKeys: String, CodingKey { case hold }
 
-    /// Saved as its action, with `hold` beside the action's own keys. One saved before bindings
-    /// could hold or not holds as its action does by default.
+    /// Saved as its action, with `hold` beside the action's own keys.
     public init(from decoder: Decoder) throws {
         self.init(try PadAction(from: decoder),
-                  hold: try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(Bool.self, forKey: .hold))
+                  hold: try decoder.container(keyedBy: CodingKeys.self).decode(Bool.self, forKey: .hold))
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -160,9 +159,6 @@ public struct PadButton: Codable, Hashable, Identifiable, Sendable {
         get { binding.action }
         set { binding.action = newValue }
     }
-
-    // Saved under "action", as buttons were before they could hold or not.
-    private enum CodingKeys: String, CodingKey { case id, label, binding = "action" }
 
     /// What the tablet shows on it.
     public var title: String {
