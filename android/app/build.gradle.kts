@@ -19,8 +19,8 @@ android {
     }
 
     buildTypes {
-        // The Mac app installs the release build. It's signed with the debug key: it never leaves
-        // this machine, and the Mac reinstalls it whenever the APK changes.
+        // The Mac app installs the release build, signed with this computer's debug key. It stores
+        // nothing, so the Mac replaces a copy signed on another computer.
         release {
             signingConfig = signingConfigs.getByName("debug")
         }

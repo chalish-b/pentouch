@@ -37,24 +37,4 @@ To record a live session for tuning or a new fixture, start the app with `PENTOU
 
 ## Signing
 
-The app needs the Accessibility permission to send input. macOS ties that permission to the app's signature, and an unsigned or ad-hoc signed app looks like a new app after every rebuild. So `build.sh` signs it with a self-signed certificate called "PenTouch local signing" in the login keychain. Its private key is only usable by `codesign`. To recreate it on another Mac:
-
-```
-cat > cert.conf <<'EOF'
-[req]
-distinguished_name = dn
-x509_extensions = ext
-prompt = no
-[dn]
-CN = PenTouch local signing
-[ext]
-basicConstraints = critical,CA:false
-keyUsage = critical,digitalSignature
-extendedKeyUsage = critical,codeSigning
-EOF
-/usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 7300 -config cert.conf
-/usr/bin/openssl pkcs12 -export -inkey key.pem -in cert.pem -name "PenTouch local signing" -out id.p12 -passout pass:temp
-security import id.p12 -k ~/Library/Keychains/login.keychain-db -P temp -T /usr/bin/codesign
-```
-
-Then delete the key files. macOS lists the certificate as untrusted, which doesn't matter: it only has to stay the same.
+The app needs the Accessibility permission to send input, and macOS ties that permission to the app's signature. So `build.sh` signs every build with the same self-signed certificate, "PenTouch local signing". It makes the certificate the first time and keeps it in your login keychain. macOS lists it as untrusted, which doesn't matter: it only has to stay the same.

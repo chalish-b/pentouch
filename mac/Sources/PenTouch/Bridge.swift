@@ -387,7 +387,16 @@ final class Bridge {
             if installed.map(String.init) == local { return }
         }
         show(.installing)
-        let result = try await device.run(["install", "-r", apk.path], timeout: .seconds(120))
+        func install() async throws -> Adb.Result {
+            try await device.run(["install", "-r", apk.path], timeout: .seconds(120))
+        }
+        var result = try await install()
+        // Android only updates an app with one signed by the same key, and each computer that
+        // builds PenTouch has its own. The tablet app stores nothing, so the other one can go.
+        if (result.output + result.errorOutput).contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE") {
+            try await device.run(["uninstall", Self.package])
+            result = try await install()
+        }
         guard result.output.contains("Success") else {
             throw Adb.Failure(description: "Couldn't install the tablet app: \((result.errorOutput + result.output).trimmingCharacters(in: .whitespacesAndNewlines))")
         }
