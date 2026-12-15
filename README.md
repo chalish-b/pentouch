@@ -16,7 +16,7 @@ Separate profiles allow you to create different shortcuts, buttons, and drawing 
 You need an Apple silicon Mac with macOS 15 or later, and a tablet with a pen and Android 14 or later. So far it's only been tested on a Samsung tablet with an S Pen.
 
 1. Install adb with [Homebrew](https://brew.sh): `brew install android-platform-tools`
-2. Download [PenTouch](https://github.com/chalish-b/pentouch/releases) and move it to Applications. The first time you open it, macOS will block it. Click **Open Anyway** under **Privacy & Security** in System Settings.
+2. Download [PenTouch](https://github.com/chalish-b/pentouch/releases) and move it to Applications. macOS will block it the first time you open it. Click **Done**, then go to **Privacy & Security** in System Settings and click **Open Anyway**.
 3. Turn on [USB debugging](https://developer.android.com/studio/debug/dev-options#enable) on the tablet and plug it in.
 
 ### Krita plugin
